@@ -1,0 +1,4 @@
+# The translation stays in git and out of the package: the plugins directory
+# accepts only English strings, and translations reach sites through AMOS.
+/lang/pt_br export-ignore
+/.gitattributes export-ignore
