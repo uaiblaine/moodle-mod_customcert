@@ -8,6 +8,8 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 
 ### Added
 
+- Added a search field to the issued certificates report to find recipients by name or visible identity fields; the search is kept when sorting, paging and exporting the report (#31).
+- Added the `modulename_summary` string for the Moodle 5.2+ activity chooser (#1200).
 - Added a "Notify students" activity setting that sends a Moodle notification when a certificate is issued, independently of email (#624).
 - Added a custom interval option (a number of days, months or years) to the Expiry element, alongside the existing 1–5 year options (#642).
 
@@ -21,6 +23,7 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 - Fixed a database error when sorting the recipients list by the expiry date column (#1168).
 - Fixed automatic certificate issuance not running for activities with no email recipients configured. Activities with "Issue certificates automatically" enabled but no email recipients will now have certificates issued by the scheduled task (#1192).
 - Respect the activity group mode when emailing certificates to teachers (#248).
+- Interactive certificate previews and downloads now use the current session language when no activity or course language is forced, and the forced course language is now applied when generating PDFs (#988).
 
 ## [5.3.5] - 2026-11-14
 
