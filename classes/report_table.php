@@ -137,12 +137,7 @@ class report_table extends table_sql {
         $this->search = trim($search);
     }
 
-    /**
-     * Generate the fullname column.
-     *
-     * @param stdClass $user
-     * @return string
-     */
+    #[\Override]
     public function col_fullname($user) {
         global $OUTPUT;
 
@@ -175,10 +170,10 @@ class report_table extends table_sql {
      */
     public function col_timeexpires($user) {
         if ($this->is_downloading() === '') {
-            return expiry_element::get_expiry_html($this->customcertid, $user->id);
+            return expiry_element::get_expiry_html($this->customcertid, (int)$user->id, (int)$user->issueid);
         }
         $format = '%Y-%m-%d %H:%M';
-        return userdate(expiry_element::get_expiry_date($this->customcertid, $user->id), $format);
+        return userdate(expiry_element::get_expiry_date($this->customcertid, (int)$user->id, (int)$user->issueid), $format);
     }
 
     /**
@@ -206,6 +201,7 @@ class report_table extends table_sql {
             [
                 'id' => $this->cm->id,
                 'downloadissue' => $user->id,
+                'issueid' => $user->issueid,
             ]
         );
 
@@ -234,12 +230,7 @@ class report_table extends table_sql {
         return $OUTPUT->action_icon($link, $icon, null, ['class' => 'action-icon delete-icon']);
     }
 
-    /**
-     * Query the reader.
-     *
-     * @param int $pagesize size of page for paginated displayed table.
-     * @param bool $useinitialsbar do you want to use the initials bar.
-     */
+    #[\Override]
     public function query_db($pagesize, $useinitialsbar = true) {
         $issuerepo = new issue_repository();
         $total = $issuerepo->get_number_of_issues($this->customcertid, $this->cm, $this->search);
@@ -253,7 +244,8 @@ class report_table extends table_sql {
             $this->get_page_size(),
             $this->get_sql_sort(),
             null,
-            $this->search
+            $this->search,
+            true
         );
 
         if ($useinitialsbar) {

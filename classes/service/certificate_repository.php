@@ -34,42 +34,37 @@ final class certificate_repository {
      * @param int $limit Number of certificates to return (0 means all)
      * @param int $offset Offset into the certificate list
      * @param bool $includeinnotvisiblecourses Whether hidden courses/categories are allowed
-     * @param int $certificateexecutionperiod Execution period in seconds (0 to disable)
-     * @return array<int, stdClass>
+     * @param int $afterid Only return certificates with an id greater than this (0 means from the start)
+     * @return array<int, stdClass> Certificates ordered by id
      */
     public function list_for_issuance_run(
         int $limit,
         int $offset,
         bool $includeinnotvisiblecourses,
-        int $certificateexecutionperiod
+        int $afterid = 0
     ): array {
         global $DB;
 
         $emailotherslengthsql = $DB->sql_length('c.emailothers');
 
-        $sql = "SELECT DISTINCT c.id, c.templateid, c.course, c.requiredtime, c.emailstudents, c.emailteachers, c.emailothers,
+        $sql = "SELECT c.id, c.templateid, c.course, c.requiredtime, c.emailstudents, c.emailteachers, c.emailothers,
                        c.issueautomatically,
                        ct.contextid, co.id AS courseid, co.fullname AS coursefullname, co.shortname AS courseshortname
                   FROM {customcert} c
                   JOIN {customcert_templates} ct ON c.templateid = ct.id
                   JOIN {course} co ON c.course = co.id
              LEFT JOIN {course_categories} cat ON co.category = cat.id
-             LEFT JOIN {customcert_issues} ci ON c.id = ci.customcertid
                  WHERE (c.emailstudents = :emailstudents OR c.emailteachers = :emailteachers OR $emailotherslengthsql >= 3
-                        OR c.issueautomatically = :issueautomatically)";
+                        OR c.issueautomatically = :issueautomatically)
+                   AND c.id > :afterid";
 
-        $params = ['emailstudents' => 1, 'emailteachers' => 1, 'issueautomatically' => 1];
+        $params = ['emailstudents' => 1, 'emailteachers' => 1, 'issueautomatically' => 1, 'afterid' => $afterid];
 
         if (!$includeinnotvisiblecourses) {
             $sql .= " AND co.visible = 1 AND (cat.visible = 1 OR cat.id IS NULL)";
         }
 
-        if ($certificateexecutionperiod > 0) {
-            $cutoff = time() - $certificateexecutionperiod;
-            $sql .= " AND (co.enddate > :enddate OR (co.enddate = 0 AND (ci.timecreated > :enddate2 OR ci.timecreated IS NULL)))";
-            $params['enddate'] = $cutoff;
-            $params['enddate2'] = $cutoff;
-        }
+        $sql .= " ORDER BY c.id ASC";
 
         return $DB->get_records_sql($sql, $params, $offset, $limit);
     }
@@ -125,6 +120,25 @@ final class certificate_repository {
     public function get_by_template_id_or_fail(int $templateid): stdClass {
         global $DB;
         return $DB->get_record('customcert', ['templateid' => $templateid], '*', MUST_EXIST);
+    }
+
+    /**
+     * Get the certificate that a page belongs to, together with its template's context id.
+     *
+     * @param int $pageid
+     * @return stdClass The customcert record, with the template's context id as contextid.
+     * @throws \dml_missing_record_exception If the page does not exist or its template has no certificate.
+     */
+    public function get_by_page_id_or_fail(int $pageid): stdClass {
+        global $DB;
+
+        $sql = "SELECT c.*, ct.contextid
+                  FROM {customcert_pages} cp
+                  JOIN {customcert_templates} ct ON ct.id = cp.templateid
+                  JOIN {customcert} c ON c.templateid = ct.id
+                 WHERE cp.id = :pageid";
+
+        return $DB->get_record_sql($sql, ['pageid' => $pageid], MUST_EXIST);
     }
 
     /**

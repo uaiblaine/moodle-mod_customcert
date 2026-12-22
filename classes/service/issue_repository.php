@@ -32,8 +32,22 @@ use stdClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class issue_repository {
+    /** @var certificate_storage_service|null Storage for the copies of generated certificates, created when first needed. */
+    private ?certificate_storage_service $storage;
+
+    /**
+     * issue_repository constructor.
+     *
+     * @param certificate_storage_service|null $storage
+     */
+    public function __construct(?certificate_storage_service $storage = null) {
+        $this->storage = $storage;
+    }
+
     /**
      * Find an issue for a user/certificate pair.
+     *
+     * Duplicate issues are possible, so the earliest emailed issue is preferred, and otherwise the earliest issue.
      *
      * @param int $customcertid
      * @param int $userid
@@ -42,18 +56,25 @@ final class issue_repository {
     public function find_by_user_certificate(int $customcertid, int $userid): ?stdClass {
         global $DB;
 
-        return $DB->get_record(
+        $issues = $DB->get_records(
             'customcert_issues',
-            ['userid' => $userid, 'customcertid' => $customcertid]
-        ) ?: null;
+            ['userid' => $userid, 'customcertid' => $customcertid],
+            'emailed DESC, id ASC',
+            '*',
+            0,
+            1
+        );
+
+        return reset($issues) ?: null;
     }
 
     /**
-     * Create a new issue using the existing certificate helper for side effects.
+     * Ensure a user has an issue, creating one with its side effects only if none exists.
      *
+     * @see certificate_issue_service::issue_certificate()
      * @param int $customcertid
      * @param int $userid
-     * @return int Issue id
+     * @return int Id of the new issue, or of the user's existing preferred issue
      */
     public function create(int $customcertid, int $userid): int {
         $service = certificate_issue_service::create();
@@ -112,14 +133,34 @@ final class issue_repository {
     }
 
     /**
-     * Delete an issue by id.
+     * Get an issue by id, provided it is the given user's issue of the given certificate.
+     *
+     * @param int $id
+     * @param int $customcertid
+     * @param int $userid
+     * @return stdClass|null Null if no such issue exists.
+     */
+    public function find_by_id_for_user_certificate(int $id, int $customcertid, int $userid): ?stdClass {
+        global $DB;
+
+        return $DB->get_record('customcert_issues', ['id' => $id, 'customcertid' => $customcertid, 'userid' => $userid]) ?: null;
+    }
+
+    /**
+     * Delete an issue by id, together with its stored PDF.
      *
      * @param int $id
      * @return bool True on success.
      */
     public function delete(int $id): bool {
         global $DB;
-        return $DB->delete_records('customcert_issues', ['id' => $id]);
+
+        $customcertid = $DB->get_field('customcert_issues', 'customcertid', ['id' => $id]);
+        if ($customcertid === false) {
+            return true;
+        }
+
+        return $this->delete_with_stored_pdfs((int)$customcertid, 'id = :id', ['id' => $id]);
     }
 
     /**
@@ -152,6 +193,32 @@ final class issue_repository {
     }
 
     /**
+     * List the issues of a certificate for the given users, including any duplicate issues per user.
+     *
+     * @param int $customcertid
+     * @param int[] $userids
+     * @return stdClass[] Records with id, userid, emailed and studentemailed, keyed by issue id
+     */
+    public function list_by_certificate_and_users(int $customcertid, array $userids): array {
+        global $DB;
+
+        $issues = [];
+        foreach (array_chunk($userids, 1000) as $chunk) {
+            [$insql, $params] = $DB->get_in_or_equal($chunk, SQL_PARAMS_NAMED);
+            $params['customcertid'] = $customcertid;
+            $issues += $DB->get_records_select(
+                'customcert_issues',
+                "customcertid = :customcertid AND userid $insql",
+                $params,
+                'id ASC',
+                'id, userid, emailed, studentemailed'
+            );
+        }
+
+        return $issues;
+    }
+
+    /**
      * Check whether an issue exists for a user/certificate pair.
      *
      * @param int $customcertid
@@ -177,19 +244,40 @@ final class issue_repository {
     }
 
     /**
-     * Delete all issues for a certificate.
+     * Delete all issues for a certificate, together with their stored PDFs.
      *
      * @param int $customcertid
      * @return bool True on success.
      */
     public function delete_by_certificate(int $customcertid): bool {
-        global $DB;
-
-        return $DB->delete_records('customcert_issues', ['customcertid' => $customcertid]);
+        return $this->delete_with_stored_pdfs($customcertid, 'customcertid = :customcertid', ['customcertid' => $customcertid]);
     }
 
     /**
-     * Delete all issues for all certificates in a course.
+     * Delete the issues of some users for a certificate, together with their stored PDFs.
+     *
+     * @param int $customcertid
+     * @param int[] $userids
+     * @return bool True on success.
+     */
+    public function delete_by_certificate_and_users(int $customcertid, array $userids): bool {
+        global $DB;
+
+        if (empty($userids)) {
+            return true;
+        }
+
+        [$usersql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'user');
+
+        return $this->delete_with_stored_pdfs(
+            $customcertid,
+            "customcertid = :customcertid AND userid $usersql",
+            ['customcertid' => $customcertid] + $userparams
+        );
+    }
+
+    /**
+     * Delete all issues for all certificates in a course, together with their stored PDFs.
      *
      * @param int $courseid
      * @return bool True on success.
@@ -197,10 +285,52 @@ final class issue_repository {
     public function delete_by_course(int $courseid): bool {
         global $DB;
 
-        $sql = "SELECT cert.id
-                  FROM {customcert} cert
-                 WHERE cert.course = :courseid";
-        return $DB->delete_records_select('customcert_issues', "customcertid IN ($sql)", ['courseid' => $courseid]);
+        foreach ($DB->get_fieldset('customcert', 'id', ['course' => $courseid]) as $customcertid) {
+            $this->delete_by_certificate((int)$customcertid);
+        }
+
+        return true;
+    }
+
+    /**
+     * Delete the issues of a certificate matching a condition, together with their stored PDFs.
+     *
+     * Each issue is deleted under its lock, whatever the current value of the activity's setting: a PDF may be
+     * being generated for it by a request that read the setting before it was changed. Holding the lock means
+     * that PDF is either stored first and deleted here, or never stored. The stored PDF and the issue record
+     * are deleted in one transaction, file first, so a failure leaves both in place to be retried.
+     *
+     * @param int $customcertid
+     * @param string $select SQL condition on the issues.
+     * @param array $params Named parameters of the condition.
+     * @return bool True on success.
+     */
+    private function delete_with_stored_pdfs(int $customcertid, string $select, array $params): bool {
+        global $DB;
+
+        $storage = $this->storage ??= certificate_storage_service::create();
+
+        $contextid = $storage->get_context_id($customcertid);
+        if ($contextid === null) {
+            // Without a course module nothing can be stored for the issues.
+            return $DB->delete_records_select('customcert_issues', $select, $params);
+        }
+
+        foreach ($DB->get_fieldset_select('customcert_issues', 'id', $select, $params) as $issueid) {
+            $storage->with_issue_lock((int)$issueid, function () use ($DB, $storage, $contextid, $issueid): void {
+                $transaction = $DB->start_delegated_transaction();
+                try {
+                    // The file rows are removed here; Moodle's cleanup task removes the file content later.
+                    $storage->delete_pdf($contextid, (int)$issueid);
+                    $DB->delete_records('customcert_issues', ['id' => $issueid]);
+                    $transaction->allow_commit();
+                } catch (\Throwable $e) {
+                    $transaction->rollback($e);
+                }
+            });
+        }
+
+        return true;
     }
 
     /**
@@ -213,6 +343,8 @@ final class issue_repository {
      * @param string $sort
      * @param int|null $groupid The group to restrict to, or null to use the current user's active group in the session.
      * @param string $search Optional recipient search term, see {@see self::get_search_sql()}.
+     * @param bool $eachissue Return every issue, keyed by issue id, rather than one record per user keyed by user id.
+     *                        Users may have duplicate issues.
      * @return array the users
      */
     public function get_issues(
@@ -222,7 +354,8 @@ final class issue_repository {
         int $limitnum,
         string $sort = '',
         ?int $groupid = null,
-        string $search = ''
+        string $search = '',
+        bool $eachissue = false
     ): array {
         global $DB;
 
@@ -242,8 +375,13 @@ final class issue_repository {
         $allparams = $query->params + $conditionsparams + ['customcertid' => $customcertid];
 
         $orderby = $sort ?: $DB->sql_fullname();
+        $selects = "$query->selects, ci.id as issueid";
+        if ($eachissue) {
+            $selects = "ci.id as issueid, $query->selects";
+            $orderby .= ', ci.id';
+        }
 
-        $sql = "SELECT $query->selects, ci.id as issueid, ci.code, ci.timecreated
+        $sql = "SELECT $selects, ci.code, ci.timecreated
                   FROM {user} u
             INNER JOIN {customcert_issues} ci ON (u.id = ci.userid)
                        $query->joins
@@ -427,7 +565,7 @@ final class issue_repository {
     public function list_emailed_users(int $customcertid, bool $requirestudentemailed): array {
         global $DB;
 
-        $sql = "SELECT u.id
+        $sql = "SELECT DISTINCT u.id
                   FROM {customcert_issues} ci
                   JOIN {user} u ON ci.userid = u.id
                  WHERE ci.customcertid = :customcertid

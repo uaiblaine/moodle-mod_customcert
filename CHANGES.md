@@ -4,7 +4,22 @@ All notable changes to this project will be documented in this file.
 
 Note - All hash comments refer to the issue number. Eg. #169 refers to https://github.com/mdjnelson/moodle-mod_customcert/issues/169.
 
-## [5.3.6] - Unreleased
+## [5.3.7] - Unreleased
+
+### Changed
+
+- Removed the 'Certificate execution period' setting. Scheduled processing no longer excludes certificate activities based on the course end date or the age of the last issue. Previously excluded historical activities may now be processed, which may increase task workload and trigger automatic issuance or emails where other eligibility conditions are met; administrators should review the automatic issuance, email and visibility settings of their certificate activities before upgrading (#1231).
+- Certificate issuing no longer generates a certificate PDF when no one needs to be emailed. With 'Keep a copy of generated certificates' enabled, the copy is now stored when the certificate PDF is first generated, for example when it is viewed, downloaded or emailed (#1242).
+
+### Fixed
+
+- Fixed the scheduled issuance task skipping or repeating certificate activities between runs. Activities are now processed in a consistent order, and a certificate or user that fails to process no longer stops the others from being issued or emailed (#1232).
+- Fixed slow scheduled certificate issuance on large courses and prevented duplicate certificate records from causing repeated emails (#1193).
+- Fixed certificates for users with duplicate issue records showing another issue's verification code or dates, and the stored copy, email attachment, export or verification page using a different issue (#1241).
+- Fixed users with duplicate issue records showing inconsistent certificate dates on the activity page, report and mobile app. The report, export and mobile app now list each issue separately, and the number of issued certificates is shown above the list (#1252).
+- Fixed duplicate certificate issues being created for the same user when certificates were issued concurrently, for example by simultaneous page views, mobile app requests or the scheduled task (#1259).
+
+## [5.3.6] - 2026-12-14
 
 ### Added
 
@@ -12,10 +27,12 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 - Added the `modulename_summary` string for the Moodle 5.2+ activity chooser (#1200).
 - Added a "Notify students" activity setting that sends a Moodle notification when a certificate is issued, independently of email (#624).
 - Added a custom interval option (a number of days, months or years) to the Expiry element, alongside the existing 1–5 year options (#642).
+- Added a "Keep a copy of generated certificates" activity setting, with a site default, that stores the PDF of each issued certificate the first time it is generated and uses the stored copy from then on, including for emails and bulk downloads (#38).
 
 ### Changed
 
 - Downloading all issued certificates for a certificate activity is now asynchronous; a notification with a download link is sent when the archive is ready (#1181).
+- Clarified the help text for the automatic issuing and email settings (#1227).
 
 ### Fixed
 
@@ -24,6 +41,7 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 - Fixed automatic certificate issuance not running for activities with no email recipients configured. Activities with "Issue certificates automatically" enabled but no email recipients will now have certificates issued by the scheduled task (#1192).
 - Respect the activity group mode when emailing certificates to teachers (#248).
 - Interactive certificate previews and downloads now use the current session language when no activity or course language is forced, and the forced course language is now applied when generating PDFs (#988).
+- Fixed an unresolved exception class error when an integer export field has no minimum or maximum bound configured (#1221).
 
 ## [5.3.5] - 2026-11-14
 
