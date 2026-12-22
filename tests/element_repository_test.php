@@ -21,7 +21,6 @@
  * @category   test
  * @copyright  2025 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversDefaultClass \mod_customcert\service\element_repository
  */
 
 declare(strict_types=1);
@@ -41,6 +40,15 @@ use mod_customcert\event\element_deleted;
 /**
  * Tests for element_repository list behaviour and ordering.
  */
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'list_by_page')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'update_position')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'update_name')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'delete')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'get_template_id_for_element')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'get_for_template_or_fail')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\service\element_repository::class, 'delete_by_id')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(element_repository::class, 'exists_of_type_for_certificate')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(element_repository::class, 'find_first_of_type_for_certificate')]
 final class element_repository_test extends advanced_testcase {
     /**
      * Repository under test.
@@ -63,6 +71,7 @@ final class element_repository_test extends advanced_testcase {
      */
     private page_repository $prepo;
 
+    #[\Override]
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest(true);
@@ -76,8 +85,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures list_by_page orders by sequence then id.
-     *
-     * @covers ::list_by_page
      */
     public function test_list_by_page_orders_by_sequence_then_id(): void {
         global $DB;
@@ -149,8 +156,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures list_by_page filters to the given page.
-     *
-     * @covers ::list_by_page
      */
     public function test_list_by_page_filters_by_pageid(): void {
         global $DB;
@@ -217,8 +222,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures update_position() persists the new coordinates.
-     *
-     * @covers ::update_position
      */
     public function test_update_position_persists_coordinates(): void {
         global $DB;
@@ -264,8 +267,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures update_name() persists the new name.
-     *
-     * @covers ::update_name
      */
     public function test_update_name_persists_name(): void {
         global $DB;
@@ -310,8 +311,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures delete() removes the DB record and fires element_deleted event.
-     *
-     * @covers ::delete
      */
     public function test_delete_removes_record_and_fires_event(): void {
         global $DB;
@@ -365,8 +364,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures get_template_id_for_element returns the owning templateid.
-     *
-     * @covers ::get_template_id_for_element
      */
     public function test_get_template_id_for_element_returns_templateid(): void {
         global $DB;
@@ -404,8 +401,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures get_template_id_for_element returns null for a non-existent element.
-     *
-     * @covers ::get_template_id_for_element
      */
     public function test_get_template_id_for_element_returns_null_for_missing(): void {
         $result = $this->repo->get_template_id_for_element(999999);
@@ -414,8 +409,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures get_for_template_or_fail returns the element when it belongs to the template.
-     *
-     * @covers ::get_for_template_or_fail
      */
     public function test_get_for_template_or_fail_returns_element_for_correct_template(): void {
         global $DB;
@@ -453,8 +446,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures get_for_template_or_fail throws when the element belongs to a different template.
-     *
-     * @covers ::get_for_template_or_fail
      */
     public function test_get_for_template_or_fail_throws_for_mismatched_template(): void {
         global $DB;
@@ -502,8 +493,6 @@ final class element_repository_test extends advanced_testcase {
 
     /**
      * Ensures delete_by_id removes the DB record without firing an event.
-     *
-     * @covers ::delete_by_id
      */
     public function test_delete_by_id_removes_record(): void {
         global $DB;
@@ -542,5 +531,40 @@ final class element_repository_test extends advanced_testcase {
         $this->assertFalse($DB->record_exists('customcert_elements', ['id' => $elementid]));
         $eventclasses = array_map(fn($e) => get_class($e), $events);
         $this->assertNotContains(element_deleted::class, $eventclasses);
+    }
+
+    /**
+     * Ensures elements of a type are found on a certificate's template only.
+     */
+    public function test_exists_and_find_first_of_type_for_certificate(): void {
+        global $DB;
+        $course = $this->getDataGenerator()->create_course();
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $othercert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $templateservice = template_service::create();
+        $pageid = $templateservice->add_page(
+            template::from_record($this->trepo->get_by_id_or_fail((int)$customcert->templateid))
+        );
+        $otherpageid = $templateservice->add_page(
+            template::from_record($this->trepo->get_by_id_or_fail((int)$othercert->templateid))
+        );
+
+        $DB->insert_record('customcert_elements', (object)['pageid' => $pageid, 'name' => 'Text', 'element' => 'text']);
+        $DB->insert_record('customcert_elements', (object)['pageid' => $otherpageid, 'name' => 'Expiry', 'element' => 'expiry']);
+
+        $this->assertFalse($this->repo->exists_of_type_for_certificate((int)$customcert->id, 'expiry'));
+        $this->assertNull($this->repo->find_first_of_type_for_certificate((int)$customcert->id, 'expiry'));
+
+        $expiryid = $DB->insert_record('customcert_elements', (object)[
+            'pageid' => $pageid,
+            'name' => 'Expiry',
+            'element' => 'expiry',
+        ]);
+
+        $this->assertTrue($this->repo->exists_of_type_for_certificate((int)$customcert->id, 'expiry'));
+        $record = $this->repo->find_first_of_type_for_certificate((int)$customcert->id, 'expiry');
+        $this->assertNotNull($record);
+        $this->assertSame($expiryid, (int)$record->id);
+        $this->assertFalse($this->repo->exists_of_type_for_certificate(999999, 'expiry'));
     }
 }

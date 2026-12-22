@@ -20,6 +20,8 @@ namespace mod_customcert;
 
 use advanced_testcase;
 use core\task\manager;
+use mod_customcert\service\certificate_issuer_service;
+use mod_customcert\service\certificate_repository;
 use mod_customcert\task\email_certificate_task;
 use mod_customcert\task\issue_certificates_task;
 use stdClass;
@@ -30,21 +32,18 @@ use stdClass;
  * @package    mod_customcert
  * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_customcert\service\certificate_repository::list_for_issuance_run
- * @covers     \mod_customcert\service\certificate_issuer_service::process_email_issuance_run
  */
+#[\PHPUnit\Framework\Attributes\CoversMethod(certificate_repository::class, 'list_for_issuance_run')]
+#[\PHPUnit\Framework\Attributes\CoversMethod(certificate_issuer_service::class, 'process_email_issuance_run')]
 final class automatic_issuance_without_email_test extends advanced_testcase {
-    /**
-     * Test set up.
-     */
+    #[\Override]
     public function setUp(): void {
         parent::setUp();
 
         $this->resetAfterTest();
 
-        set_config('certificateexecutionperiod', 0, 'customcert');
         set_config('certificatesperrun', 100, 'customcert');
-        set_config('certificate_offset', 0, 'customcert');
+        set_config('certificate_lastid', 0, 'customcert');
         set_config('useadhoc', 0, 'customcert');
     }
 
@@ -85,7 +84,7 @@ final class automatic_issuance_without_email_test extends advanced_testcase {
         $emailsink = $this->redirectEmails();
         $messagesink = $this->redirectMessages();
         for ($i = 0; $i < $runs; $i++) {
-            set_config('certificate_offset', 0, 'customcert');
+            set_config('certificate_lastid', 0, 'customcert');
             (new issue_certificates_task())->execute();
         }
         $emails = $emailsink->get_messages();

@@ -103,6 +103,9 @@ final class certificate_email_service {
      * processed, an initial student send is attempted even if studentemailed is NULL (legacy or
      * restored data); once processed, NULL is treated as unknown, not retryable.
      *
+     * The certificate attached is the one the recipient is served afterwards, which is another of the user's
+     * duplicate issues when that one takes precedence, see {@see pdf_generation_service::generate_email_attachment()}.
+     *
      * @param int $customcertid
      * @param int $issueid
      * @return void
@@ -142,13 +145,33 @@ final class certificate_email_service {
         // Teachers/others have no per-recipient retry tracking, so they must only be emailed once.
         $alreadyprocessed = (bool)$user->emailed;
 
+        // Another process may have emailed a duplicate issue of this certificate for the user, so a
+        // recipient group already emailed for any of the user's issues is not emailed again.
+        $recipientsemailed = $alreadyprocessed || (int)$user->duplicateemailed === 1;
+        $studentemailedelsewhere = (int)$user->duplicatestudentemailed === 1;
+
+        // Retry a processed issue only when studentemailed is explicitly 0.
+        $studentemailed = $user->studentemailed === null ? null : (int)$user->studentemailed;
+        $needsstudentemail = $studentemailed !== 1 && !$studentemailedelsewhere
+            && (!$alreadyprocessed || $studentemailed === 0);
+        $emailstudent = $customcert->emailstudents && $needsstudentemail;
+        $emailteachers = $customcert->emailteachers && !$recipientsemailed;
+        $emailothers = !empty($customcert->emailothers) && !$recipientsemailed;
+
+        // Act as the recipient, including for the completion reevaluation when no one is emailed.
+        cron::setup_user($user);
+
+        // With no one to email, skip generating the attachment. A copy of the certificate, if kept, is
+        // stored when its PDF is first generated, so it is not generated here only to be stored.
+        if (!$emailstudent && !$emailteachers && !$emailothers) {
+            $this->record_processed($customcert, $issueid, (int)$user->id, $alreadyprocessed, false, false);
+            return;
+        }
+
         $tempdir = make_temp_directory('certificate/attachment');
         if (!$tempdir) {
             return;
         }
-
-        // Setup the user for the cron.
-        cron::setup_user($user);
 
         $context = context::instance_by_id($customcert->contextid);
         $userfrom = \core_user::get_noreply_user();
@@ -173,7 +196,7 @@ final class certificate_email_service {
 
         $templaterecord = $this->templaterepo->get_by_id_or_fail((int)$customcert->templateid);
         $template = template::from_record($templaterecord);
-        $filecontents = $this->pdfservice->generate_pdf($template, false, (int)$user->id, true);
+        $filecontents = $this->pdfservice->generate_email_attachment($template, (int)$user->id, $issueid);
 
         $filename = $courseshortname . '_' . $certificatename;
         $filename = \core_text::entities_to_utf8($filename);
@@ -187,10 +210,7 @@ final class certificate_email_service {
         $senttostudent = false;
         $attemptedstudentsend = false;
 
-        // Retry a processed issue only when studentemailed is explicitly 0.
-        $studentemailed = $user->studentemailed === null ? null : (int)$user->studentemailed;
-        $needsstudentemail = $studentemailed !== 1 && (!$alreadyprocessed || $studentemailed === 0);
-        if ($customcert->emailstudents && $needsstudentemail) {
+        if ($emailstudent) {
             $attemptedstudentsend = true;
             $recipientlang = mod_customcert_get_language_to_use($customcert, $user, $customcert->courselang ?? null);
             $switched = mod_customcert_apply_runtime_language($recipientlang);
@@ -227,7 +247,7 @@ final class certificate_email_service {
             }
         }
 
-        if ($customcert->emailteachers && !$alreadyprocessed) {
+        if ($emailteachers) {
             $teachers = get_enrolled_users($context, 'moodle/course:update');
 
             // Only email teachers who may see this student's certificate under the activity's group mode.
@@ -273,7 +293,7 @@ final class certificate_email_service {
             }
         }
 
-        if (!empty($customcert->emailothers) && !$alreadyprocessed) {
+        if ($emailothers) {
             $others = explode(',', $customcert->emailothers);
             foreach ($others as $email) {
                 $email = trim($email);
@@ -307,6 +327,28 @@ final class certificate_email_service {
             }
         }
 
+        $this->record_processed($customcert, $issueid, (int)$user->id, $alreadyprocessed, $attemptedstudentsend, $senttostudent);
+    }
+
+    /**
+     * Record that an issue was processed and the outcome of any student email, then reevaluate completion.
+     *
+     * @param stdClass $customcert
+     * @param int $issueid
+     * @param int $userid
+     * @param bool $alreadyprocessed Whether the issue was already marked as emailed.
+     * @param bool $attemptedstudentsend
+     * @param bool $senttostudent
+     * @return void
+     */
+    private function record_processed(
+        stdClass $customcert,
+        int $issueid,
+        int $userid,
+        bool $alreadyprocessed,
+        bool $attemptedstudentsend,
+        bool $senttostudent
+    ): void {
         // Field 'emailed' just means "processed"; only needs setting once.
         if (!$alreadyprocessed) {
             $this->issues->mark_emailed($issueid);
@@ -323,11 +365,11 @@ final class certificate_email_service {
         // Trigger completion reevaluation if the completionemailed rule is enabled for this instance.
         // This covers both the synchronous and adhoc email dispatch paths.
         if (!empty($customcert->completionemailed)) {
-            $cm = get_coursemodule_from_instance('customcert', $customcertid, 0, false, MUST_EXIST);
+            $cm = get_coursemodule_from_instance('customcert', (int)$customcert->id, 0, false, MUST_EXIST);
             $course = get_course($cm->course);
             $completioninfo = new \completion_info($course);
             if ($completioninfo->is_enabled($cm)) {
-                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, (int)$user->id);
+                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
             }
         }
     }

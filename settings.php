@@ -111,13 +111,6 @@ $settings->add(new admin_setting_configcheckbox(
     0
 ));
 
-$settings->add(new admin_setting_configduration(
-    'customcert/certificateexecutionperiod',
-    get_string('certificateexecutionperiod', 'customcert'),
-    get_string('certificateexecutionperiod_desc', 'customcert'),
-    365 * DAYSECS
-));
-
 $settings->add(new admin_setting_configcheckbox(
     'customcert/returncourse',
     get_string('returncourse', 'customcert'),
@@ -146,6 +139,13 @@ $yesnooptions = [
     0 => get_string('no'),
     1 => get_string('yes'),
 ];
+$settings->add(new admin_setting_configselect(
+    'customcert/keeplocalcopy',
+    get_string('keeplocalcopy', 'customcert'),
+    get_string('keeplocalcopy_help', 'customcert'),
+    0,
+    $yesnooptions
+));
 $settings->add(new admin_setting_configselect(
     'customcert/emailstudents',
     get_string('emailstudents', 'customcert'),
