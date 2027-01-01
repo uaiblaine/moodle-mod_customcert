@@ -23,6 +23,9 @@
  */
 
 use mod_customcert\local\upgrade\row_migrator;
+use mod_customcert\service\certificate_issue_service;
+use mod_customcert\service\certificate_storage_service;
+use mod_customcert\service\email_customisation;
 
 /**
  * Define the complete customcert structure for restore, with file and id annotations.
@@ -32,11 +35,7 @@ use mod_customcert\local\upgrade\row_migrator;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class restore_customcert_activity_structure_step extends restore_activity_structure_step {
-    /**
-     * Define the different items to restore.
-     *
-     * @return array the restore paths
-     */
+    #[\Override]
     protected function define_structure() {
         $paths = [];
 
@@ -65,8 +64,23 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
 
         $data = (object) $data;
         $data->course = $this->get_courseid();
+        // Backups from before the method was chosen per activity use the destination site's default.
+        $data->codegenerationmethod ??= certificate_issue_service::get_default_code_generation_method();
         $data->timecreated = $this->apply_date_offset($data->timecreated);
         $data->timemodified = $this->apply_date_offset($data->timemodified);
+
+        // The email subject and message overrides are only restored for a user who may manage them here.
+        $coursecontext = \context_course::instance($data->course);
+        if (!has_capability('mod/customcert:manageemailmessages', $coursecontext, $this->task->get_userid())) {
+            $dropped = false;
+            foreach (email_customisation::FIELDS as $field) {
+                $dropped = $dropped || trim((string)($data->{$field} ?? '')) !== '';
+                $data->{$field} = null;
+            }
+            if ($dropped) {
+                $this->log(get_string('restoreemailmessagesdropped', 'customcert'), backup::LOG_WARNING);
+            }
+        }
 
         $newitemid = $DB->insert_record('customcert', $data);
 
@@ -231,16 +245,17 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
         $data->userid = $this->get_mappingid('user', $data->userid);
 
         $newitemid = $DB->insert_record('customcert_issues', $data);
-        $this->set_mapping('customcert_issue', $oldid, $newitemid);
+        $this->set_mapping('customcert_issue', $oldid, $newitemid, true);
     }
 
-    /**
-     * Called immediately after all the other restore functions.
-     */
+    #[\Override]
     protected function after_execute() {
         parent::after_execute();
 
         $this->add_related_files('mod_customcert', 'intro', null);
+
+        // Only present in backups taken with user data; the issue ids are remapped to the restored issues.
+        $this->add_related_files('mod_customcert', certificate_storage_service::FILEAREA, 'customcert_issue');
 
         // Note - we can't use get_old_contextid() as it refers to the module context.
         $this->add_related_files('mod_customcert', 'image', null, $this->get_task()->get_info()->original_course_contextid);

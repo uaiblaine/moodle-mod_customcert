@@ -113,7 +113,7 @@ function customcert_reset_course_form_defaults($course) {
  *
  * @param stdClass $course
  * @param stdClass $user
- * @param stdClass $mod
+ * @param stdClass|cm_info $mod
  * @param stdClass $customcert
  * @return stdClass the user outline object
  */
@@ -127,7 +127,7 @@ function customcert_user_outline($course, $user, $mod, $customcert) {
  *
  * @param stdClass $course
  * @param stdClass $user
- * @param stdClass $mod
+ * @param stdClass|cm_info $mod
  * @param stdClass $customcert
  * @return string the user complete information
  */
@@ -218,6 +218,16 @@ function mod_customcert_output_fragment_editelement($args) {
 }
 
 /**
+ * Serve the add element form as a fragment.
+ *
+ * @param array $args List of named arguments for the fragment loader.
+ * @return string
+ */
+function mod_customcert_output_fragment_addelement($args) {
+    return ajax_callbacks::output_fragment_addelement($args);
+}
+
+/**
  * This function extends the settings navigation block for the site.
  *
  * It is safe to rely on PAGE here as we will only ever be within the module
@@ -268,16 +278,23 @@ function mod_customcert_get_fontawesome_icon_map() {
  * Precedence:
  *   1. Certificate's forced language.
  *   2. Course language.
- *   3. User profile language.
- *   4. Site default.
+ *   3. Current session language, only when $usesessionlang is true and the language is installed.
+ *   4. User profile language.
+ *   5. Site default.
  *
  * @param stdClass $customcert Certificate record.
  * @param stdClass|null $user Target user - falls back to global $USER if not specified.
  * @param string|null $courselang Course language, if available.
+ * @param bool $usesessionlang Honour the session language. Ignored unless $user is the current user.
  * @return string Language code to use.
  */
-function mod_customcert_get_language_to_use(stdClass $customcert, ?stdClass $user = null, ?string $courselang = null): string {
-    return feature_callbacks::get_language_to_use($customcert, $user, $courselang);
+function mod_customcert_get_language_to_use(
+    stdClass $customcert,
+    ?stdClass $user = null,
+    ?string $courselang = null,
+    bool $usesessionlang = false
+): string {
+    return feature_callbacks::get_language_to_use($customcert, $user, $courselang, $usesessionlang);
 }
 
 /**
@@ -288,4 +305,14 @@ function mod_customcert_get_language_to_use(stdClass $customcert, ?stdClass $use
  */
 function mod_customcert_apply_runtime_language(string $language): bool {
     return feature_callbacks::apply_runtime_language($language);
+}
+
+/**
+ * Restore a forced language override captured before applying a runtime language switch.
+ *
+ * @param string $forcelang The previous $SESSION->forcelang value, an empty string for none.
+ * @return void
+ */
+function mod_customcert_restore_runtime_language(string $forcelang): void {
+    feature_callbacks::restore_runtime_language($forcelang);
 }

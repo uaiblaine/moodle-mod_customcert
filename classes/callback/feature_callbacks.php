@@ -143,20 +143,23 @@ class feature_callbacks {
      * Precedence:
      *   1. Certificate's forced language.
      *   2. Course language.
-     *   3. User profile language.
-     *   4. Site default.
+     *   3. Current session language, only when $usesessionlang is true and the language is installed.
+     *   4. User profile language.
+     *   5. Site default.
      *
      * @param \stdClass $customcert Certificate record.
      * @param \stdClass|null $user Target user - falls back to global $USER if not specified.
      * @param string|null $courselang Course language, if available.
+     * @param bool $usesessionlang Honour the session language. Ignored unless $user is the current user.
      * @return string Language code to use.
      */
     public static function get_language_to_use(
         \stdClass $customcert,
         ?\stdClass $user = null,
-        ?string $courselang = null
+        ?string $courselang = null,
+        bool $usesessionlang = false
     ): string {
-        global $CFG, $USER;
+        global $CFG, $SESSION, $USER;
 
         if (empty($user)) {
             $user = $USER;
@@ -168,6 +171,17 @@ class feature_callbacks {
 
         if (!empty($courselang)) {
             return $courselang;
+        }
+
+        if (
+            $usesessionlang
+            && !empty($USER->id)
+            && !empty($user->id)
+            && (int)$user->id === (int)$USER->id
+            && !empty($SESSION->lang)
+            && array_key_exists($SESSION->lang, get_string_manager()->get_list_of_translations())
+        ) {
+            return $SESSION->lang;
         }
 
         if (!empty($user) && !empty($user->lang)) {
@@ -197,5 +211,21 @@ class feature_callbacks {
         }
 
         return false;
+    }
+
+    /**
+     * Restore a forced language override captured before applying a runtime language switch.
+     *
+     * The override is not validated, unlike force_current_language(), which declines a language the site does not
+     * offer, such as one excluded by the language list, and would leave the switched language active.
+     *
+     * @param string $forcelang The previous $SESSION->forcelang value, an empty string for none.
+     * @return void
+     */
+    public static function restore_runtime_language(string $forcelang): void {
+        global $SESSION;
+
+        $SESSION->forcelang = $forcelang;
+        moodle_setlocale();
     }
 }

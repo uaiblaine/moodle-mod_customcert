@@ -15,6 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 declare(strict_types=1);
+
 namespace mod_customcert\tests\fixtures;
 
 use mod_customcert\element;
@@ -35,12 +36,7 @@ use stdClass;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class new_restorable_element extends element implements renderable_element_interface, restorable_element_interface {
-    /**
-     * Add element-specific fields to the edit form (no-op in fixture).
-     *
-     * @param MoodleQuickForm $mform
-     * @return void
-     */
+    #[\Override]
     public function build_form(MoodleQuickForm $mform): void {
     }
 
@@ -61,6 +57,7 @@ class new_restorable_element extends element implements renderable_element_inter
      * @param restore_customcert_activity_task $restore
      * @return void
      */
+    #[\Override]
     public function after_restore_from_backup(restore_customcert_activity_task $restore): void {
         global $DB;
 
@@ -78,14 +75,7 @@ class new_restorable_element extends element implements renderable_element_inter
         }
     }
 
-    /**
-     * Render to PDF (not used in this test).
-     *
-     * @param pdf $pdf
-     * @param bool $preview
-     * @param stdClass $user
-     * @return void
-     */
+    #[\Override]
     public function render(
         pdf $pdf,
         bool $preview,
@@ -93,11 +83,7 @@ class new_restorable_element extends element implements renderable_element_inter
     ): void {
     }
 
-    /**
-     * Render HTML (not used in this test).
-     *
-     * @return string
-     */
+    #[\Override]
     public function render_html(): string {
         return '';
     }

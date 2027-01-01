@@ -42,6 +42,8 @@ export type CertificatePage = {
 export type CertificateElement = {
     /** Element instance id. */
     id: number;
+    /** Element type, the name of the customcert element plugin. Absent from payloads that predate it. */
+    type?: string;
     /** Display name used for accessibility labels. */
     name: string;
     /** X position in mm (relative to the configured refpoint). */
@@ -58,6 +60,14 @@ export type CertificateElement = {
     html: string;
 };
 
+/** An element type that can be added to the page. */
+export type ElementTypeOption = {
+    /** Element type, the name of the customcertelement_* plugin. */
+    type: string;
+    /** Translated element type name. */
+    label: string;
+};
+
 /** Props passed from rearrange.php via data-react-props. */
 export type RearrangeProps = {
     /** Template id being edited. */
@@ -70,10 +80,10 @@ export type RearrangeProps = {
     page: CertificatePage;
     /** Elements on the page. */
     elements: CertificateElement[];
+    /** Element types that can be added to the page. */
+    elementtypes: ElementTypeOption[];
     /** URL for the template edit page (save and close / cancel). */
     editurl: string;
-    /** URL for the rearrange page (save and continue). */
-    rearrangeurl: string;
 };
 
 /** Element position values saved via ajax.php. */
@@ -97,6 +107,8 @@ export type ElementFormValue = {
 export type SaveElementResult = {
     /** Element instance id. */
     id: number;
+    /** Saved display name. */
+    name: string;
     /** X position in mm. */
     posx: number;
     /** Y position in mm. */

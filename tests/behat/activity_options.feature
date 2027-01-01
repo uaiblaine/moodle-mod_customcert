@@ -24,6 +24,7 @@ Feature: Being able to correctly display options on the certificate activity edi
     And I should see "Allow anyone to verify a certificate"
     And I should see "Required minutes in course"
     And I should see "Set protection"
+    And I should see "Keep a copy of generated certificates"
 
   @javascript
   Scenario: Create an activity as an Editing Teacher without required capabilities I can't see all custom certificate options
@@ -80,18 +81,22 @@ Feature: Being able to correctly display options on the certificate activity edi
     And the field "protection_print" matches value "0"
     And the field "protection_modify" matches value "0"
     And the field "protection_copy" matches value "0"
+    And the field "keeplocalcopy" matches value "0"
+    And the field "codegenerationmethod" matches value "6aOdbLEuoC (Upper/lower/digits random string)"
 
   @javascript
   Scenario: Add an activity using configured custom certificate options
     And the following config values are set as admin:
-      | emailstudents     | 1               | customcert |
-      | emailteachers     | 1               | customcert |
-      | emailothers       | test@moodle.com | customcert |
-      | verifyany         | 1               | customcert |
-      | requiredtime      | 5               | customcert |
-      | protection_print  | 1               | customcert |
-      | protection_modify | 1               | customcert |
-      | protection_copy   | 1               | customcert |
+      | emailstudents        | 1               | customcert |
+      | emailteachers        | 1               | customcert |
+      | emailothers          | test@moodle.com | customcert |
+      | verifyany            | 1               | customcert |
+      | requiredtime         | 5               | customcert |
+      | protection_print     | 1               | customcert |
+      | protection_modify    | 1               | customcert |
+      | protection_copy      | 1               | customcert |
+      | keeplocalcopy        | 1               | customcert |
+      | codegenerationmethod | 1               | customcert |
     And I log in as "teacher1"
     And I am on "Course 1" course homepage with editing mode on
     And I add a customcert activity to course "Course 1" section "1"
@@ -103,3 +108,25 @@ Feature: Being able to correctly display options on the certificate activity edi
     And the field "protection_print" matches value "1"
     And the field "protection_modify" matches value "1"
     And the field "protection_copy" matches value "1"
+    And the field "keeplocalcopy" matches value "1"
+    And the field "codegenerationmethod" matches value "0123-4567-8901 (Digits with hyphens)"
+
+  Scenario: The site default for keeping a copy does not change existing activities
+    Given the following config values are set as admin:
+      | keeplocalcopy | 1 | customcert |
+    When I am on the "Custom certificate 1" "customcert activity editing" page logged in as teacher1
+    Then the field "keeplocalcopy" matches value "0"
+    And I set the field "keeplocalcopy" to "1"
+    And I press "Save and display"
+    And I am on the "Custom certificate 1" "customcert activity editing" page
+    And the field "keeplocalcopy" matches value "1"
+
+  Scenario: The site default for the code generation method does not change existing activities
+    Given the following config values are set as admin:
+      | codegenerationmethod | 1 | customcert |
+    When I am on the "Custom certificate 1" "customcert activity editing" page logged in as teacher1
+    Then the field "codegenerationmethod" matches value "6aOdbLEuoC (Upper/lower/digits random string)"
+    And I set the field "codegenerationmethod" to "0123-4567-8901 (Digits with hyphens)"
+    And I press "Save and display"
+    And I am on the "Custom certificate 1" "customcert activity editing" page
+    And the field "codegenerationmethod" matches value "0123-4567-8901 (Digits with hyphens)"

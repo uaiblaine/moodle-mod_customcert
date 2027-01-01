@@ -481,5 +481,71 @@ function xmldb_customcert_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026060504, 'customcert');
     }
 
+    if ($oldversion < 2026102101) {
+        $table = new xmldb_table('customcert');
+        $field = new xmldb_field('notifystudents', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'emailstudents');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_mod_savepoint(true, 2026102101, 'customcert');
+    }
+
+    if ($oldversion < 2026102102) {
+        // Keep a stored copy of each generated certificate (#38).
+        $table = new xmldb_table('customcert');
+        $field = new xmldb_field('keeplocalcopy', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'language');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_mod_savepoint(true, 2026102102, 'customcert');
+    }
+
+    if ($oldversion < 2026102103) {
+        // The certificate execution period setting has been removed (#1231).
+        unset_config('certificateexecutionperiod', 'customcert');
+
+        upgrade_mod_savepoint(true, 2026102103, 'customcert');
+    }
+
+    if ($oldversion < 2026122600) {
+        // Optional per-activity email subject and message overrides (#1303).
+        $table = new xmldb_table('customcert');
+        $previous = 'emailothers';
+        foreach (['emailstudentsubject', 'emailstudentmessage', 'emailnonstudentsubject', 'emailnonstudentmessage'] as $name) {
+            $field = new xmldb_field($name, XMLDB_TYPE_TEXT, null, null, null, null, null, $previous);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+            $previous = $name;
+        }
+
+        upgrade_mod_savepoint(true, 2026122600, 'customcert');
+    }
+
+    if ($oldversion < 2026122601) {
+        // Code generation method is now chosen per activity (#1293). Existing activities keep the method they
+        // have been using, which is the current site setting. The checkpoint is set before the field is added and
+        // cleared once the activities are initialised, so an interrupted run is completed on retry, while a
+        // repeated run that finds no checkpoint cannot overwrite a method chosen since.
+        $checkpoint = 'codegenerationmethodpending';
+        $table = new xmldb_table('customcert');
+        $field = new xmldb_field('codegenerationmethod', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'keeplocalcopy');
+        if (!$dbman->field_exists($table, $field)) {
+            set_config($checkpoint, 1, 'mod_customcert');
+            $dbman->add_field($table, $field);
+        }
+
+        if (get_config('mod_customcert', $checkpoint)) {
+            // Only exactly the hyphens method selects it, anything else was issued as alphanumeric.
+            $method = get_config('customcert', 'codegenerationmethod') === '1' ? 1 : 0;
+            $DB->set_field('customcert', 'codegenerationmethod', $method);
+            unset_config($checkpoint, 'mod_customcert');
+        }
+
+        upgrade_mod_savepoint(true, 2026122601, 'customcert');
+    }
+
     return true;
 }
