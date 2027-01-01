@@ -6,12 +6,71 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 
 ## [6.0] - [Unreleased]
 
+### Added
+
+- Added an Elements panel to the reposition elements page. Elements can be selected from the panel
+  or the page preview, and the selected element is edited with a separate Edit element button
+  instead of opening the editor on click (#1262).
+- Added X and Y position fields for the selected element on the reposition elements page. Dragging,
+  arrow keys and typed positions now keep elements within the page margins in the same way, with a
+  message when a move is limited or a value is rejected (#1263).
+- Added zoom controls to the reposition elements page: zoom in and out, 100% and Fit to width, with the
+  page fitted to the available width by default. Zooming only changes the display; dragging, arrow keys and
+  saved positions are unchanged. The position fields now sit under the Elements list, above the page preview
+  on narrow screens, and stay in place with disabled fields until an element is selected (#1264).
+- The reposition elements page now shows Unsaved changes, Saving and Saved states. Save and continue saves
+  without reloading the page, so the selection, zoom and scroll position are kept. Failed saves keep the
+  changes so they can be retried, and Cancel or leaving the page asks before discarding unsaved
+  positions (#1265).
+- Added Undo and Redo to the reposition elements page, with Ctrl or Cmd+Z and Ctrl or Cmd+Shift+Z (or
+  Ctrl+Y). Each completed drag, arrow key nudge or typed position is one step. Saving clears the history, and
+  positions saved from the Edit element form cannot be undone (#1266).
+- Added an Add element action to the Elements panel of the reposition elements page. Choose an element type and
+  complete the usual element form to add it to the page, including an empty page, without leaving the editor.
+  The new element is saved straight away and selected, unsaved position changes, zoom and scroll are kept, and
+  Cancel or Undo does not remove it (#1274).
+- Added optional site-wide and per-activity email subjects and messages, set separately for students and for
+  teachers and other recipients, with the placeholders `{USER_FULL_NAME}`, `{CERTIFICATE_NAME}`,
+  `{COURSE_FULL_NAME}`, `{COURSE_SHORT_NAME}` and `{CERTIFICATE_LINK}`. A value set for the activity (needs the new
+  `mod/customcert:manageemailmessages` capability) is used before the site-wide value, which is used before
+  the existing language strings, so emails are unchanged when nothing is set (#1303).
+- Added a Code generation method setting to each certificate activity. The site setting is now the default for
+  new certificates, and existing certificates keep the method in use on upgrade. New codes use the certificate's
+  method whether or not it has a Code element, and codes already issued are unchanged (#1293).
+
 ### Changed
 
+- Refined the layout of the reposition elements page. On wide screens the Elements list, the page and the Position
+  panel sit side by side, and the Edit element button is in the Position panel with the selected element's name,
+  X and Y, and reference point. Elements are added with an Add element button that opens a list of element types.
+  Undo, Redo, zoom and a Show margin guides switch (shown only when the page has a left or right margin) are in a
+  toolbar separate from the save actions. Zoom is one dropdown between the zoom out and zoom in buttons, with Fit to
+  page, Fit to width and fixed zoom levels. The Position panel explains how X and Y are measured and shows the
+  reference point on a small page diagram. The reference point marker of an element shows when it is selected,
+  hovered or focused. The page preview now shows the Border element, in its colour and width as the PDF draws it.
+  Arrow keys move the selected element wherever focus is in the editor, and Escape clears the selection (#1304).
+- Redesigned the certificate verification page. It now has a clear heading and instructions, a labelled
+  certificate code field, and shows the outcome with an icon before the details of each matching certificate in a
+  separate card. Cards show whether the certificate is not expired, expires soon, has expired, or has an expiry date
+  that is unavailable, so an authentic certificate is not presented as currently valid when it has expired or its
+  expiry is unknown, and the outcome says so when any matching certificate has expired or is unconfirmed. A code
+  that is not found, or a QR code link without a code, shows guidance without revealing certificate details, an
+  empty or unusable code shows an error beside the field, each card shows the code stored for that certificate, and
+  the site-wide page uses the standard page layout and navigation instead of the admin ones (#1332).
+- The verification page and the issued certificates report now show the expiry date in the date format
+  selected on the Expiry element. The `validfor` format and missing or unsupported formats keep Moodle's
+  default date format, and downloads are unchanged. With several Expiry elements, the first by page and
+  element order is used (#1291).
 - **Breaking change:** Removed `element_renderer`, `pdf_renderer` and `html_renderer`, along with the
   optional renderer arguments from `render()` and `render_html()` (#1094). Third-party elements using
   these APIs must be updated to render directly, using `element_helper` where appropriate. See
   [docs/element_migration_v2.md](docs/element_migration_v2.md).
+
+### Deprecated
+
+- `mod_customcert\service\element_factory::create_from_legacy_record()` is now deprecated (#1060). It
+  remains available and forwards to `create_from_record()`, which is the preferred API. No runtime
+  warning is emitted and no removal date is set.
 
 ### Removed
 
@@ -39,6 +98,49 @@ Note - All hash comments refer to the issue number. Eg. #169 refers to https://g
 - Removed the deprecated `customcertelement_date\element::get_date_formats()` forwarding method
   (#1119). Use `\mod_customcert\element_helper::get_date_formats()` instead. The expiry element's
   own `get_date_formats()` is unchanged.
+
+## [5.3.7] - 2026-12-23
+
+### Changed
+
+- Removed the 'Certificate execution period' setting. Scheduled processing no longer excludes certificate activities based on the course end date or the age of the last issue. Previously excluded historical activities may now be processed, which may increase task workload and trigger automatic issuance or emails where other eligibility conditions are met; administrators should review the automatic issuance, email and visibility settings of their certificate activities before upgrading (#1231).
+- Certificate issuing no longer generates a certificate PDF when no one needs to be emailed. With 'Keep a copy of generated certificates' enabled, the copy is now stored when the certificate PDF is first generated, for example when it is viewed, downloaded or emailed (#1242).
+
+### Fixed
+
+- Fixed the scheduled issuance task skipping or repeating certificate activities between runs. Activities are now processed in a consistent order, and a certificate or user that fails to process no longer stops the others from being issued or emailed (#1232).
+- Fixed slow scheduled certificate issuance on large courses and prevented duplicate certificate records from causing repeated emails (#1193).
+- Fixed certificates for users with duplicate issue records showing another issue's verification code or dates, and the stored copy, email attachment, export or verification page using a different issue (#1241).
+- Fixed users with duplicate issue records showing inconsistent certificate dates on the activity page, report and mobile app. The report, export and mobile app now list each issue separately, and the number of issued certificates is shown above the list (#1252).
+- Fixed duplicate certificate issues being created for the same user when certificates were issued concurrently, for example by simultaneous page views, mobile app requests or the scheduled task (#1259).
+
+### Security
+
+- Enforce course-level access when serving certificate images ([GHSA-4xh6-hm9w-4337](https://github.com/mdjnelson/moodle-mod_customcert/security/advisories/GHSA-4xh6-hm9w-4337)).
+
+## [5.3.6] - 2026-12-14
+
+### Added
+
+- Added a search field to the issued certificates report to find recipients by name or visible identity fields; the search is kept when sorting, paging and exporting the report (#31).
+- Added the `modulename_summary` string for the Moodle 5.2+ activity chooser (#1200).
+- Added a "Notify students" activity setting that sends a Moodle notification when a certificate is issued, independently of email (#624).
+- Added a custom interval option (a number of days, months or years) to the Expiry element, alongside the existing 1–5 year options (#642).
+- Added a "Keep a copy of generated certificates" activity setting, with a site default, that stores the PDF of each issued certificate the first time it is generated and uses the stored copy from then on, including for emails and bulk downloads (#38).
+
+### Changed
+
+- Downloading all issued certificates for a certificate activity is now asynchronous; a notification with a download link is sent when the archive is ready (#1181).
+- Clarified the help text for the automatic issuing and email settings (#1227).
+
+### Fixed
+
+- Fixed an exception on the course participant outline and complete activity reports (#1167).
+- Fixed a database error when sorting the recipients list by the expiry date column (#1168).
+- Fixed automatic certificate issuance not running for activities with no email recipients configured. Activities with "Issue certificates automatically" enabled but no email recipients will now have certificates issued by the scheduled task (#1192).
+- Respect the activity group mode when emailing certificates to teachers (#248).
+- Interactive certificate previews and downloads now use the current session language when no activity or course language is forced, and the forced course language is now applied when generating PDFs (#988).
+- Fixed an unresolved exception class error when an integer export field has no minimum or maximum bound configured (#1221).
 
 ## [5.3.5] - 2026-11-14
 

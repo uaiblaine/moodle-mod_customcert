@@ -64,9 +64,7 @@ class edit_form extends moodleform {
      */
     protected int $numpages = 1;
 
-    /**
-     * Form definition.
-     */
+    #[\Override]
     public function definition() {
         global $DB, $OUTPUT;
 
@@ -84,7 +82,8 @@ class edit_form extends moodleform {
                     $this->add_customcert_page_elements($p);
                 }
             }
-        } else { // Add a new template.
+        } else {
+            // Add a new template.
             // Create a 'fake' page to display the elements on - not yet saved in the DB.
             $page = new stdClass();
             $page->id = 0;
@@ -118,9 +117,7 @@ class edit_form extends moodleform {
         $mform->setDefault('tid', $this->tid);
     }
 
-    /**
-     * Fill in the current page data for this customcert.
-     */
+    #[\Override]
     public function definition_after_data() {
         global $DB;
 
@@ -142,13 +139,7 @@ class edit_form extends moodleform {
         }
     }
 
-    /**
-     * Some basic validation.
-     *
-     * @param array $data
-     * @param array $files
-     * @return array the errors that were found
-     */
+    #[\Override]
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
 
@@ -240,6 +231,7 @@ class edit_form extends moodleform {
         $mform->setDefault('pagerightmargin_' . $page->id, 0);
         $mform->addHelpButton('pagerightmargin_' . $page->id, 'rightmargin', 'customcert');
 
+        $elementshtml = '';
         if ($elements = $DB->get_records('customcert_elements', ['pageid' => $page->id], 'sequence ASC')) {
             $numelements = count($elements);
             $table = new html_table();
@@ -294,12 +286,19 @@ class edit_form extends moodleform {
                 $row->cells[] = $icons;
                 $table->data[] = $row;
             }
+            $elementshtml = html_writer::table($table);
+        }
+
+        // The reposition editor is also where elements are added, so any saved page links to it, even when empty.
+        if ($page->id) {
             $link = html_writer::link(
                 new moodle_url('/mod/customcert/rearrange.php', ['pid' => $page->id]),
                 get_string('rearrangeelements', 'customcert')
             );
-            $mform->addElement('static', 'elements_' . $page->id, get_string('elements', 'customcert'), html_writer::table($table)
-                . html_writer::tag('div', $link));
+            $elementshtml .= html_writer::tag('div', $link);
+        }
+        if ($elementshtml !== '') {
+            $mform->addElement('static', 'elements_' . $page->id, get_string('elements', 'customcert'), $elementshtml);
             $mform->addHelpButton('elements_' . $page->id, 'elements', 'customcert');
         }
 

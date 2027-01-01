@@ -24,12 +24,14 @@
 
 namespace mod_customcert;
 
+use Closure;
 use context;
 use context_module;
 use DirectoryIterator;
 use grade_grade;
 use mod_customcert\element\layout_element_interface;
 use mod_customcert\element\stylable_element_interface;
+use mod_customcert\service\issue_repository;
 use MoodleQuickForm;
 use pdf;
 use stdClass;
@@ -54,6 +56,25 @@ require_once($CFG->dirroot . '/grade/querylib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class element_helper {
+    /** @var string[] Language string identifiers of the date formats offered to elements. */
+    public const array STRING_DATE_FORMATS = [
+        'strftimedate',
+        'strftimedatefullshort',
+        'strftimedatefullshortwleadingzero',
+        'strftimedateshort',
+        'strftimedatetime',
+        'strftimedatetimeshort',
+        'strftimedatetimeshortwleadingzero',
+        'strftimedaydate',
+        'strftimedaydatetime',
+        'strftimedayshort',
+        'strftimedaytime',
+        'strftimemonthyear',
+        'strftimerecent',
+        'strftimerecentfull',
+        'strftimetime',
+    ];
+
     /**
      * @var int the top-left of element
      */
@@ -68,6 +89,46 @@ class element_helper {
      * @var int the top-left of element
      */
     public const int CUSTOMCERT_REF_POINT_TOPRIGHT = 2;
+
+    /** @var array|null The certificate, user and issue being rendered, see {@see self::with_rendering_issue()}. */
+    private static ?array $rendering = null;
+
+    /**
+     * Resolve a stored colour to the array that TCPDF's colour methods accept.
+     *
+     * TCPDF looks a spot colour up under the name it is given and fails unless that is its own spelling,
+     * so spot colour names are converted to it first. Web colour names such as green stay RGB. The spot colour
+     * None prints no ink, which would make the element invisible, so it is treated as no colour.
+     *
+     * @param mixed $colour The stored colour, such as '#336699', 'green' or 'Key'. Anything but a string is no colour.
+     * @return array RGB, grey or CMYK values (plus the name of a spot colour), or TCPDF's default grey if the
+     *               colour is empty, none, transparent or not recognised.
+     */
+    public static function get_tcpdf_colour(mixed $colour): array {
+        global $CFG;
+        require_once($CFG->libdir . '/pdflib.php');
+
+        $colour = is_string($colour) ? $colour : '';
+        $spotname = TCPDF_COLORS::$spotcolor[strtolower(preg_replace('/\s*/', '', $colour))][4]
+            ?? self::add_hex_hash($colour);
+        $spotname = $spotname === 'None' ? '' : $spotname;
+        $spotcolours = [];
+        $grey = ['R' => 128, 'G' => 128, 'B' => 128];
+        // TCPDF returns no colour for transparent, and then keeps whatever colour was set before.
+        return TCPDF_COLORS::convertHTMLColorToDec($spotname, $spotcolours, $grey) ?: $grey;
+    }
+
+    /**
+     * Add the leading # to a 3 or 6 digit hex colour, which the colour form accepts without it.
+     *
+     * TCPDF and CSS only read a hex colour that starts with #. Any other value is returned unchanged.
+     *
+     * @param string $colour The stored colour.
+     * @return string
+     */
+    private static function add_hex_hash(string $colour): string {
+        return preg_match('/^([[:xdigit:]]{3}){1,2}$/', $colour) ? '#' . $colour : $colour;
+    }
 
     /**
      * Common behaviour for rendering specified content on the pdf.
@@ -86,8 +147,7 @@ class element_helper {
         [$font, $attr] = self::get_font($element);
         $pdf->setFont($font, $attr, $element->get_fontsize());
         $colour = $element->get_colour() ?? '#000000';
-        $fontcolour = TCPDF_COLORS::convertHTMLColorToDec($colour, $fontcolour);
-        $pdf->SetTextColor($fontcolour['R'], $fontcolour['G'], $fontcolour['B']);
+        $pdf->setTextColorArray(self::get_tcpdf_colour($colour));
 
         $x = $layoutelement->get_posx();
         $y = $layoutelement->get_posy();
@@ -150,7 +210,7 @@ class element_helper {
             $fontstyle .= '; font-style: italic';
         }
 
-        $colour = $element->get_colour() ?? '#000000';
+        $colour = self::add_hex_hash($element->get_colour() ?? '#000000');
         $fontsize = $element->get_fontsize() ?? 12;
         $style = $fontstyle . '; color: ' . $colour . '; font-size: ' . $fontsize . 'pt;';
         if ($layoutelement->get_width()) {
@@ -501,6 +561,62 @@ class element_helper {
     }
 
     /**
+     * Get the issue to render for a user's certificate.
+     *
+     * While a certificate PDF is generated this is the issue chosen for it, so that every element renders the
+     * same issue as the one stored or sent. Otherwise it is the user's preferred issue.
+     *
+     * @param int $customcertid
+     * @param int $userid
+     * @return stdClass|null
+     */
+    public static function get_issue_for_rendering(int $customcertid, int $userid): ?stdClass {
+        $rendering = self::$rendering;
+        if (!$rendering || $rendering['customcertid'] !== $customcertid || $rendering['userid'] !== $userid) {
+            return (new issue_repository())->find_by_user_certificate($customcertid, $userid);
+        }
+
+        if (!$rendering['resolved']) {
+            self::$rendering['issue'] = $rendering['issue'] instanceof Closure
+                ? ($rendering['issue'])()
+                : (new issue_repository())->find_by_user_certificate($customcertid, $userid);
+            self::$rendering['resolved'] = true;
+        }
+
+        return self::$rendering['issue'];
+    }
+
+    /**
+     * Run a callback that renders a user's certificate, showing one issue throughout.
+     *
+     * @param int $customcertid
+     * @param int $userid
+     * @param stdClass|Closure|null $issue The issue to render, a function returning it, or null for the preferred
+     *                                    issue. A function or null is resolved once, when first needed.
+     * @param callable $callback
+     * @return mixed The callback's return value.
+     */
+    public static function with_rendering_issue(
+        int $customcertid,
+        int $userid,
+        stdClass|Closure|null $issue,
+        callable $callback
+    ): mixed {
+        $previous = self::$rendering;
+        self::$rendering = [
+            'customcertid' => $customcertid,
+            'userid' => $userid,
+            'issue' => $issue,
+            'resolved' => $issue instanceof stdClass,
+        ];
+        try {
+            return $callback();
+        } finally {
+            self::$rendering = $previous;
+        }
+    }
+
+    /**
      * Helper function that returns the course id for this element.
      *
      * @param int $elementid The element id
@@ -519,7 +635,8 @@ class element_helper {
 
         if ($course = $DB->get_record_sql($sql, ['elementid' => $elementid])) {
             return $course->course;
-        } else { // Must be in a site template.
+        } else {
+            // Must be in a site template.
             return $SITE->id;
         }
     }
@@ -585,9 +702,11 @@ class element_helper {
      * Helper function to return all the grades items for a given course.
      *
      * @param stdClass $course The course we want to return the grade items for
+     * @param bool $exactitems True to identify an activity's other grade items, such as a workshop's assessment grade,
+     *                         by 'gradeitem:<id>', as the course module id only identifies its first grade item
      * @return array the array of gradeable items in the course
      */
-    public static function get_grade_items(stdClass $course): array {
+    public static function get_grade_items(stdClass $course, bool $exactitems = false): array {
         $arrgradeitems = [];
 
         if ($gradeitems = \grade_item::fetch_all(['courseid' => $course->id])) {
@@ -602,7 +721,9 @@ class element_helper {
                     $modname = format_string($cm->name, true, ['context' => $modcontext]);
                 }
 
-                if ($gi->is_external_item() && !$gi->is_outcome_item()) {
+                if ($exactitems && $gi->is_external_item() && !$gi->is_outcome_item() && (int)$gi->itemnumber !== 0) {
+                    $arrgradeitems['gradeitem:' . $gi->id] = get_string('activity', 'mod_customcert') . ' : ' . $gi->get_name();
+                } else if ($gi->is_external_item() && !$gi->is_outcome_item()) {
                     // Due to legacy reasons we are storing the course module ID here rather than the grade item id.
                     // If we were to change we would need to provide upgrade steps to convert cm->id to gi->id.
                     $arrgradeitems[$cm->id] = get_string('activity', 'mod_customcert') . ' : ' . $gi->get_name();
@@ -767,25 +888,7 @@ class element_helper {
             5 => userdate($date, '%Y-%m-%d'),
         ];
 
-        $strdateformats = [
-            'strftimedate',
-            'strftimedatefullshort',
-            'strftimedatefullshortwleadingzero',
-            'strftimedateshort',
-            'strftimedatetime',
-            'strftimedatetimeshort',
-            'strftimedatetimeshortwleadingzero',
-            'strftimedaydate',
-            'strftimedaydatetime',
-            'strftimedayshort',
-            'strftimedaytime',
-            'strftimemonthyear',
-            'strftimerecent',
-            'strftimerecentfull',
-            'strftimetime',
-        ];
-
-        foreach ($strdateformats as $strdateformat) {
+        foreach (self::STRING_DATE_FORMATS as $strdateformat) {
             if ($strdateformat == 'strftimedatefullshortwleadingzero') {
                 $dateformats[$strdateformat] = userdate($date, get_string('strftimedatefullshort', 'langconfig'), 99, false);
             } else if ($strdateformat == 'strftimedatetimeshortwleadingzero') {

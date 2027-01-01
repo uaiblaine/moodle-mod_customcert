@@ -36,7 +36,8 @@ export type FragmentResult = {
 };
 
 type NotificationModule = {
-    exception: (error: unknown) => void;
+    exception: (error: unknown) => void | Promise<void>;
+    saveCancelPromise: (title: string, question: string, saveLabel: string) => Promise<unknown>;
 };
 
 type TemplatesModule = {
@@ -67,7 +68,26 @@ type FragmentModule = {
  */
 export async function notifyException(error: unknown): Promise<void> {
     const notification = await requireAsync<NotificationModule>('core/notification');
-    notification.exception(error);
+    await notification.exception(error);
+}
+
+/**
+ * Ask the user to confirm discarding unsaved changes, using Moodle's save/cancel dialogue.
+ *
+ * @param title Dialogue title.
+ * @param question Dialogue body.
+ * @param discardLabel Label of the button that confirms discarding.
+ * @returns True when the user confirmed, false when they cancelled or closed the dialogue.
+ */
+export async function confirmDiscard(title: string, question: string, discardLabel: string): Promise<boolean> {
+    const notification = await requireAsync<NotificationModule>('core/notification');
+    try {
+        await notification.saveCancelPromise(title, question, discardLabel);
+
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -97,28 +117,25 @@ export async function resetFormDirtyStates(): Promise<void> {
 }
 
 /**
- * Load the editelement fragment for a certificate element.
+ * Load a Moodle fragment and normalise its JavaScript for core/templates.
  *
+ * @param callback Fragment callback name.
  * @param contextid Context id owning the template.
- * @param templateid Template id.
- * @param elementid Element id to edit.
+ * @param args Fragment arguments.
  * @returns Fragment HTML and JavaScript.
  */
-export async function loadEditElementFragment(
+async function loadFragment(
+    callback: string,
     contextid: number,
-    templateid: number,
-    elementid: number,
+    args: Record<string, string | number>,
 ): Promise<FragmentResult> {
     const result = await fetchOne<{html: string; javascript: string}>({
         methodname: 'core_get_fragment',
         args: {
             component: 'mod_customcert',
-            callback: 'editelement',
+            callback,
             contextid,
-            args: [
-                {name: 'elementid', value: String(elementid)},
-                {name: 'templateid', value: String(templateid)},
-            ],
+            args: Object.entries(args).map(([name, value]) => ({name, value: String(value)})),
         },
     });
 
@@ -131,6 +148,40 @@ export async function loadEditElementFragment(
         // does before it can be safely passed to core/templates.
         javascript: fragment.processCollectedJavascript(result.javascript ?? ''),
     };
+}
+
+/**
+ * Load the editelement fragment for a certificate element.
+ *
+ * @param contextid Context id owning the template.
+ * @param templateid Template id.
+ * @param elementid Element id to edit.
+ * @returns Fragment HTML and JavaScript.
+ */
+export async function loadEditElementFragment(
+    contextid: number,
+    templateid: number,
+    elementid: number,
+): Promise<FragmentResult> {
+    return loadFragment('editelement', contextid, {elementid, templateid});
+}
+
+/**
+ * Load the addelement fragment, the form for a new element of one type.
+ *
+ * @param contextid Context id owning the template.
+ * @param templateid Template id.
+ * @param pageid Page id the element is added to.
+ * @param type Type of the element to add, such as text.
+ * @returns Fragment HTML and JavaScript.
+ */
+export async function loadAddElementFragment(
+    contextid: number,
+    templateid: number,
+    pageid: number,
+    type: string,
+): Promise<FragmentResult> {
+    return loadFragment('addelement', contextid, {templateid, pageid, element: type});
 }
 
 /**
@@ -174,6 +225,32 @@ export async function saveElement(
 }
 
 /**
+ * Create an element from element form values via mod_customcert_add_element.
+ *
+ * @param templateid Template id.
+ * @param pageid Page id the element is added to.
+ * @param type Type of the element to add, such as text.
+ * @param values Serialized form name/value pairs.
+ * @returns The persisted generic layout properties and preview of the new element.
+ */
+export async function addElement(
+    templateid: number,
+    pageid: number,
+    type: string,
+    values: ElementFormValue[],
+): Promise<SaveElementResult> {
+    return fetchOne<SaveElementResult>({
+        methodname: 'mod_customcert_add_element',
+        args: {
+            templateid,
+            pageid,
+            element: type,
+            values,
+        },
+    });
+}
+
+/**
  * Save rearranged element positions through the existing ajax.php endpoint.
  *
  * @param templateid Template id.
@@ -200,6 +277,11 @@ export async function savePositions(
     if (!response.ok) {
         const message = await response.text();
         throw new Error(`${response.status} ${response.statusText}: ${message}`);
+    }
+
+    // An expired session redirects to the login page, which fetch follows and reports as a success.
+    if (response.redirected) {
+        throw new Error(`The request was redirected to ${response.url}, so the positions were not saved.`);
     }
 }
 

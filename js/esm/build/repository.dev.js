@@ -15,9 +15,19 @@ import { requireAsync } from "@moodle/lms/core/amd";
 import config from "@moodle/lms/core/config";
 async function notifyException(error) {
   const notification = await requireAsync("core/notification");
-  notification.exception(error);
+  await notification.exception(error);
 }
 __name(notifyException, "notifyException");
+async function confirmDiscard(title, question, discardLabel) {
+  const notification = await requireAsync("core/notification");
+  try {
+    await notification.saveCancelPromise(title, question, discardLabel);
+    return true;
+  } catch {
+    return false;
+  }
+}
+__name(confirmDiscard, "confirmDiscard");
 async function replaceNodeContents(element, html, js = "") {
   const templates = await requireAsync("core/templates");
   await templates.replaceNodeContents(element, html, js);
@@ -28,17 +38,14 @@ async function resetFormDirtyStates() {
   changechecker.resetAllFormDirtyStates();
 }
 __name(resetFormDirtyStates, "resetFormDirtyStates");
-async function loadEditElementFragment(contextid, templateid, elementid) {
+async function loadFragment(callback, contextid, args) {
   const result = await fetchOne({
     methodname: "core_get_fragment",
     args: {
       component: "mod_customcert",
-      callback: "editelement",
+      callback,
       contextid,
-      args: [
-        { name: "elementid", value: String(elementid) },
-        { name: "templateid", value: String(templateid) }
-      ]
+      args: Object.entries(args).map(([name, value]) => ({ name, value: String(value) }))
     }
   });
   const fragment = await requireAsync("core/fragment");
@@ -50,7 +57,15 @@ async function loadEditElementFragment(contextid, templateid, elementid) {
     javascript: fragment.processCollectedJavascript(result.javascript ?? "")
   };
 }
+__name(loadFragment, "loadFragment");
+async function loadEditElementFragment(contextid, templateid, elementid) {
+  return loadFragment("editelement", contextid, { elementid, templateid });
+}
 __name(loadEditElementFragment, "loadEditElementFragment");
+async function loadAddElementFragment(contextid, templateid, pageid, type) {
+  return loadFragment("addelement", contextid, { templateid, pageid, element: type });
+}
+__name(loadAddElementFragment, "loadAddElementFragment");
 async function getElementHtml(templateid, elementid) {
   return fetchOne({
     methodname: "mod_customcert_get_element_html",
@@ -72,6 +87,18 @@ async function saveElement(templateid, elementid, values) {
   });
 }
 __name(saveElement, "saveElement");
+async function addElement(templateid, pageid, type, values) {
+  return fetchOne({
+    methodname: "mod_customcert_add_element",
+    args: {
+      templateid,
+      pageid,
+      element: type,
+      values
+    }
+  });
+}
+__name(addElement, "addElement");
 async function savePositions(templateid, values) {
   const body = new URLSearchParams();
   body.set("tid", String(templateid));
@@ -89,6 +116,9 @@ async function savePositions(templateid, values) {
     const message = await response.text();
     throw new Error(`${response.status} ${response.statusText}: ${message}`);
   }
+  if (response.redirected) {
+    throw new Error(`The request was redirected to ${response.url}, so the positions were not saved.`);
+  }
 }
 __name(savePositions, "savePositions");
 function serializeForm(form) {
@@ -103,7 +133,10 @@ function serializeForm(form) {
 }
 __name(serializeForm, "serializeForm");
 export {
+  addElement,
+  confirmDiscard,
   getElementHtml,
+  loadAddElementFragment,
   loadEditElementFragment,
   notifyException,
   replaceNodeContents,

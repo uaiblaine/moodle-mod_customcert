@@ -38,30 +38,26 @@ require_once($CFG->libdir . '/formslib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verify_certificate_form extends moodleform {
-    /**
-     * Form definition.
-     */
+    #[\Override]
     public function definition() {
         $mform =& $this->_form;
 
-        $mform->addElement('text', 'code', get_string('code', 'customcert'));
-        $mform->setType('code', PARAM_ALPHANUM);
+        $mform->addElement('text', 'code', get_string('verificationcode', 'customcert'), [
+            'autocomplete' => 'off',
+            'autocapitalize' => 'none',
+            'spellcheck' => 'false',
+        ]);
+        $mform->setType('code', PARAM_ALPHANUMEXT);
 
         $mform->addElement('submit', 'verify', get_string('verify', 'customcert'));
     }
 
-    /**
-     * Validation.
-     *
-     * @param array $data
-     * @param array $files
-     * @return array the errors that were found
-     */
+    #[\Override]
     public function validation($data, $files) {
         $errors = [];
 
-        if ($data['code'] === '') {
-            $errors['code'] = get_string('invalidcode', 'customcert');
+        if (($data['code'] ?? '') === '') {
+            $errors['code'] = get_string('verificationcodeerror', 'customcert');
         }
 
         return $errors;

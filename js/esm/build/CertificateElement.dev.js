@@ -1,6 +1,6 @@
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
-import { jsxDEV } from "react/jsx-dev-runtime";
+import { Fragment, jsxDEV } from "react/jsx-dev-runtime";
 /**
  * Draggable / keyboard-operable certificate element preview.
  *
@@ -15,29 +15,40 @@ import {
   useRef,
   useState
 } from "react";
+import { createPortal } from "react-dom";
 import { getString } from "@moodle/lms/core/stringUtils";
-import {
-  DRAG_THRESHOLD_PX,
-  KEYBOARD_NUDGE_MM,
-  KEYBOARD_NUDGE_MM_LARGE
-} from "./constants";
+import { DRAG_THRESHOLD_PX } from "./constants";
 import {
   alignmentClassName,
-  clampRectToPage,
+  clientToPagePoint,
+  clientToPagePx,
+  pxToMm,
+  constrainPosition,
   effectiveNodeWidthPx,
-  isOutOfBounds,
   leftPxFromPosxMm,
-  mmToPx,
-  posxMmFromLeftPx,
-  posyMmFromTopPx,
   refpointClassName,
   topPxFromPosyMm
 } from "./position";
+function pagePoint(node, clientX, clientY, scale) {
+  const origin = node?.parentElement?.getBoundingClientRect();
+  return {
+    x: clientToPagePoint(clientX, origin?.left ?? 0, scale),
+    y: clientToPagePoint(clientY, origin?.top ?? 0, scale)
+  };
+}
+__name(pagePoint, "pagePoint");
 function CertificateElement({
   element,
   page,
   onPositionChange,
-  onEdit
+  selected,
+  selectionLayer = null,
+  onSelect,
+  onDeselect,
+  onDragPreview,
+  onSizeChange,
+  scale = 1,
+  focusable = true
 }) {
   const nodeRef = useRef(null);
   const dragRef = useRef(null);
@@ -78,8 +89,11 @@ function CertificateElement({
       return;
     }
     const rect = node.getBoundingClientRect();
-    setNodeSize({ width: rect.width, height: rect.height });
-  }, []);
+    const width = clientToPagePx(rect.width, scale);
+    const height = clientToPagePx(rect.height, scale);
+    setNodeSize({ width, height });
+    onSizeChange?.(element.id, effectiveNodeWidthPx(width, element.width), height);
+  }, [element.id, element.width, onSizeChange, scale]);
   useLayoutEffect(() => {
     measure();
   }, [measure, element.html, element.width, element.refpoint]);
@@ -95,19 +109,34 @@ function CertificateElement({
   const widthPx = effectiveNodeWidthPx(nodeSize.width, element.width);
   const baseLeft = leftPxFromPosxMm(element.posx, element.refpoint, widthPx || nodeSize.width);
   const baseTop = topPxFromPosyMm(element.posy);
-  const left = dragOffset ? dragOffset.left : baseLeft;
-  const top = dragOffset ? dragOffset.top : baseTop;
-  const commitPosition = useCallback((nextLeft, nextTop, width, height) => {
-    const rect = { left: nextLeft, top: nextTop, width, height };
-    if (isOutOfBounds(rect, page)) {
-      setDragOffset(null);
-      return;
+  const left = dragOffset?.left ?? baseLeft;
+  const top = dragOffset?.top ?? baseTop;
+  const dragTarget = useCallback((drag, clientX, clientY) => {
+    if (!drag.started && Math.abs(clientX - drag.startClientX) <= DRAG_THRESHOLD_PX && Math.abs(clientY - drag.startClientY) <= DRAG_THRESHOLD_PX) {
+      return null;
     }
-    const posx = posxMmFromLeftPx(nextLeft, element.refpoint, width);
-    const posy = posyMmFromTopPx(nextTop);
-    setDragOffset(null);
-    onPositionChange(element.id, posx, posy);
-  }, [element.id, element.refpoint, onPositionChange, page]);
+    if (!drag.started && drag.startScale !== scale) {
+      const press = pagePoint(nodeRef.current, drag.startClientX, drag.startClientY, scale);
+      drag.startPageX = press.x;
+      drag.startPageY = press.y;
+      drag.startScale = scale;
+    }
+    drag.started = true;
+    const point = pagePoint(nodeRef.current, clientX, clientY, scale);
+    const deltaX = point.x - drag.startPageX;
+    const deltaY = point.y - drag.startPageY;
+    return constrainPosition(
+      {
+        posx: element.posx + pxToMm(deltaX),
+        posy: element.posy + pxToMm(deltaY)
+      },
+      { posx: element.posx, posy: element.posy },
+      element.refpoint,
+      drag.width,
+      drag.height,
+      page
+    );
+  }, [element.posx, element.posy, element.refpoint, page, scale]);
   const handlePointerDown = useCallback((event) => {
     if (event.button !== 0) {
       return;
@@ -117,35 +146,42 @@ function CertificateElement({
       return;
     }
     event.preventDefault();
+    node.focus({ preventScroll: true, focusVisible: false });
     node.setPointerCapture(event.pointerId);
     const rect = node.getBoundingClientRect();
+    const start = pagePoint(node, event.clientX, event.clientY, scale);
     dragRef.current = {
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      originLeft: left,
-      originTop: top,
-      width: rect.width,
-      height: rect.height
+      startPageX: start.x,
+      startPageY: start.y,
+      startScale: scale,
+      started: false,
+      width: effectiveNodeWidthPx(clientToPagePx(rect.width, scale), element.width),
+      height: clientToPagePx(rect.height, scale)
     };
-    skipClickRef.current = false;
-    setDragOffset({ left, top });
-  }, [left, top]);
+    skipClickRef.current = true;
+    setDragOffset({});
+    onSelect(element.id);
+  }, [element.id, element.width, onSelect, scale]);
   const handlePointerMove = useCallback((event) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
-    const deltaX = event.clientX - drag.startClientX;
-    const deltaY = event.clientY - drag.startClientY;
-    if (Math.abs(deltaX) > DRAG_THRESHOLD_PX || Math.abs(deltaY) > DRAG_THRESHOLD_PX) {
-      skipClickRef.current = true;
+    const target = dragTarget(drag, event.clientX, event.clientY);
+    if (!target) {
+      setDragOffset({});
+      onDragPreview?.(element.id, null);
+      return;
     }
     setDragOffset({
-      left: drag.originLeft + deltaX,
-      top: drag.originTop + deltaY
+      left: leftPxFromPosxMm(target.posx, element.refpoint, drag.width),
+      top: topPxFromPosyMm(target.posy)
     });
-  }, []);
+    onDragPreview?.(element.id, target);
+  }, [dragTarget, element.id, element.refpoint, onDragPreview]);
   const handlePointerUp = useCallback((event) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
@@ -156,17 +192,13 @@ function CertificateElement({
     if (node?.hasPointerCapture(event.pointerId)) {
       node.releasePointerCapture(event.pointerId);
     }
-    const deltaX = event.clientX - drag.startClientX;
-    const deltaY = event.clientY - drag.startClientY;
-    const nextLeft = drag.originLeft + deltaX;
-    const nextTop = drag.originTop + deltaY;
-    if (Math.abs(deltaX) > DRAG_THRESHOLD_PX || Math.abs(deltaY) > DRAG_THRESHOLD_PX) {
-      skipClickRef.current = true;
-      commitPosition(nextLeft, nextTop, drag.width, drag.height);
-    } else {
-      setDragOffset(null);
+    const target = dragTarget(drag, event.clientX, event.clientY);
+    setDragOffset(null);
+    onDragPreview?.(element.id, null);
+    if (target) {
+      onPositionChange(element.id, target.posx, target.posy, target.constrained);
     }
-  }, [commitPosition]);
+  }, [dragTarget, element.id, onDragPreview, onPositionChange]);
   const handlePointerCancel = useCallback((event) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
@@ -179,77 +211,60 @@ function CertificateElement({
       node.releasePointerCapture(event.pointerId);
     }
     setDragOffset(null);
-  }, []);
+    onDragPreview?.(element.id, null);
+  }, [element.id, onDragPreview]);
   const handleClick = useCallback(() => {
     if (skipClickRef.current) {
       skipClickRef.current = false;
       return;
     }
-    onEdit(element.id);
-  }, [element.id, onEdit]);
+    onSelect(element.id);
+  }, [element.id, onSelect]);
   const handleKeyDown = useCallback((event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onEdit(element.id);
+      onSelect(element.id);
       return;
     }
-    const nudgeMm = event.shiftKey ? KEYBOARD_NUDGE_MM_LARGE : KEYBOARD_NUDGE_MM;
-    const nudgePx = mmToPx(nudgeMm);
-    let nextLeft = left;
-    let nextTop = top;
-    let handled = false;
-    switch (event.key) {
-      case "ArrowLeft":
-        nextLeft -= nudgePx;
-        handled = true;
-        break;
-      case "ArrowRight":
-        nextLeft += nudgePx;
-        handled = true;
-        break;
-      case "ArrowUp":
-        nextTop -= nudgePx;
-        handled = true;
-        break;
-      case "ArrowDown":
-        nextTop += nudgePx;
-        handled = true;
-        break;
-      default:
-        break;
-    }
-    if (!handled) {
+    if (event.key === "Escape" && selected && !dragRef.current) {
+      event.preventDefault();
+      onDeselect();
       return;
     }
-    event.preventDefault();
-    const width = nodeSize.width || widthPx;
-    const height = nodeSize.height || 1;
-    const clamped = clampRectToPage({ left: nextLeft, top: nextTop, width, height }, page);
-    const effectiveWidth = effectiveNodeWidthPx(width, element.width);
-    const posx = posxMmFromLeftPx(clamped.left, element.refpoint, effectiveWidth);
-    const posy = posyMmFromTopPx(clamped.top);
-    onPositionChange(element.id, posx, posy);
-  }, [
-    element.id,
-    element.refpoint,
-    element.width,
-    left,
-    nodeSize.height,
-    nodeSize.width,
-    onEdit,
-    onPositionChange,
-    page,
-    top,
-    widthPx
-  ]);
+  }, [element.id, onDeselect, onSelect, selected]);
   const className = [
     "element",
     refpointClassName(element.refpoint),
     alignmentClassName(element.alignment),
-    dragOffset ? "is-dragging" : ""
+    dragOffset ? "is-dragging" : "",
+    selected ? "is-selected" : ""
   ].filter(Boolean).join(" ");
   const label = element.name ? `${element.name}` : defaultName;
-  return /* @__PURE__ */ jsxDEV(
+  const indicator = selected && selectionLayer ? createPortal(
+    /* @__PURE__ */ jsxDEV(
+      "div",
+      {
+        className: `rearrange-selection-indicator ${refpointClassName(element.refpoint)}`,
+        "data-elementid": element.id,
+        style: {
+          left,
+          top,
+          width: nodeSize.width,
+          height: nodeSize.height
+        }
+      },
+      void 0,
+      false,
+      {
+        fileName: "public/mod/customcert/js/esm/src/CertificateElement.tsx",
+        lineNumber: 370,
+        columnNumber: 13
+      },
+      this
+    ),
+    selectionLayer
+  ) : null;
+  const preview = /* @__PURE__ */ jsxDEV(
     "div",
     {
       ref: nodeRef,
@@ -257,9 +272,10 @@ function CertificateElement({
       className,
       "data-refpoint": element.refpoint,
       role: "button",
-      tabIndex: 0,
+      tabIndex: focusable ? 0 : -1,
       "aria-label": label,
       "aria-roledescription": draggableLabel,
+      "aria-pressed": selected,
       "aria-grabbed": dragOffset ? true : void 0,
       style: {
         left,
@@ -273,6 +289,7 @@ function CertificateElement({
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
       onPointerCancel: handlePointerCancel,
+      onLostPointerCapture: handlePointerCancel,
       onClick: handleClick,
       onKeyDown: handleKeyDown,
       dangerouslySetInnerHTML: { __html: element.html }
@@ -281,11 +298,19 @@ function CertificateElement({
     false,
     {
       fileName: "public/mod/customcert/js/esm/src/CertificateElement.tsx",
-      lineNumber: 330,
+      lineNumber: 385,
       columnNumber: 9
     },
     this
   );
+  return /* @__PURE__ */ jsxDEV(Fragment, { children: [
+    preview,
+    indicator
+  ] }, void 0, true, {
+    fileName: "public/mod/customcert/js/esm/src/CertificateElement.tsx",
+    lineNumber: 422,
+    columnNumber: 9
+  }, this);
 }
 __name(CertificateElement, "CertificateElement");
 export {

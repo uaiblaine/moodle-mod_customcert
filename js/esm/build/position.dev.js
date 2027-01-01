@@ -17,7 +17,9 @@ import {
   PIXELSINMM,
   REF_POINT_TOPCENTER,
   REF_POINT_TOPLEFT,
-  REF_POINT_TOPRIGHT
+  REF_POINT_TOPRIGHT,
+  ZOOM_FIT_MIN,
+  ZOOM_STEPS
 } from "./constants";
 function mmToPx(mm) {
   return mm * PIXELSINMM;
@@ -27,6 +29,36 @@ function pxToMm(px) {
   return Math.round(px / PIXELSINMM);
 }
 __name(pxToMm, "pxToMm");
+function clientToPagePx(clientPx, scale) {
+  return scale > 0 ? clientPx / scale : clientPx;
+}
+__name(clientToPagePx, "clientToPagePx");
+function clientToPagePoint(clientPx, originClientPx, scale) {
+  return clientToPagePx(clientPx - originClientPx, scale);
+}
+__name(clientToPagePoint, "clientToPagePoint");
+function fitZoom(availableWidthPx, page, availableHeightPx = 0) {
+  const pageWidthPx = mmToPx(page.width);
+  if (availableWidthPx <= 0 || pageWidthPx <= 0) {
+    return 1;
+  }
+  const pageHeightPx = mmToPx(page.height);
+  let ratio = availableWidthPx / pageWidthPx;
+  if (availableHeightPx > 0 && pageHeightPx > 0) {
+    ratio = Math.min(ratio, availableHeightPx / pageHeightPx);
+  }
+  return Math.max(ZOOM_FIT_MIN, Math.min(1, Math.floor(ratio * 100) / 100));
+}
+__name(fitZoom, "fitZoom");
+function stepZoom(scale, direction) {
+  const epsilon = 1e-6;
+  if (direction > 0) {
+    return ZOOM_STEPS.find((step) => step > scale + epsilon) ?? null;
+  }
+  const lower = ZOOM_STEPS.filter((step) => step < scale - epsilon);
+  return lower.length > 0 ? lower[lower.length - 1] : null;
+}
+__name(stepZoom, "stepZoom");
 function refpointClassName(refpoint) {
   switch (refpoint) {
     case REF_POINT_TOPCENTER:
@@ -74,29 +106,10 @@ function leftPxFromPosxMm(posxMm, refpoint, nodeWidthPx) {
   return posx;
 }
 __name(leftPxFromPosxMm, "leftPxFromPosxMm");
-function posxMmFromLeftPx(leftPx, refpoint, nodeWidthPx) {
-  let posx = leftPx;
-  switch (refpoint) {
-    case REF_POINT_TOPCENTER:
-      posx += nodeWidthPx / 2;
-      break;
-    case REF_POINT_TOPRIGHT:
-      posx += nodeWidthPx;
-      break;
-    default:
-      break;
-  }
-  return pxToMm(posx);
-}
-__name(posxMmFromLeftPx, "posxMmFromLeftPx");
 function topPxFromPosyMm(posyMm) {
   return mmToPx(posyMm);
 }
 __name(topPxFromPosyMm, "topPxFromPosyMm");
-function posyMmFromTopPx(topPx) {
-  return pxToMm(topPx);
-}
-__name(posyMmFromTopPx, "posyMmFromTopPx");
 function pageBoundariesPx(page) {
   const widthPx = mmToPx(page.width);
   const heightPx = mmToPx(page.height);
@@ -110,49 +123,70 @@ function pageBoundariesPx(page) {
   };
 }
 __name(pageBoundariesPx, "pageBoundariesPx");
-function isOutOfBounds(rect, page) {
+const LIMIT_EPSILON_MM = 1e-6;
+function positionLimitsMm(refpoint, widthPx, heightPx, page) {
   const bounds = pageBoundariesPx(page);
-  const right = rect.left + rect.width;
-  const bottom = rect.top + rect.height;
-  if (rect.left < bounds.left || right > bounds.right) {
+  let offset = 0;
+  if (refpoint === REF_POINT_TOPCENTER) {
+    offset = widthPx / 2;
+  } else if (refpoint === REF_POINT_TOPRIGHT) {
+    offset = widthPx;
+  }
+  const ceilMm = /* @__PURE__ */ __name((px) => Math.ceil(px / PIXELSINMM - LIMIT_EPSILON_MM) + 0, "ceilMm");
+  const floorMm = /* @__PURE__ */ __name((px) => Math.floor(px / PIXELSINMM + LIMIT_EPSILON_MM), "floorMm");
+  return {
+    minx: ceilMm(bounds.left + offset),
+    maxx: floorMm(bounds.right - widthPx + offset),
+    miny: ceilMm(bounds.top),
+    maxy: floorMm(bounds.bottom - heightPx)
+  };
+}
+__name(positionLimitsMm, "positionLimitsMm");
+function constrainAxis(value, current, min, max) {
+  const low = Math.min(min, max, current);
+  const high = Math.max(min, max, current);
+  return Math.min(Math.max(value, low), high);
+}
+__name(constrainAxis, "constrainAxis");
+function constrainPosition(target, current, refpoint, widthPx, heightPx, page) {
+  const limits = positionLimitsMm(refpoint, widthPx, heightPx, page);
+  const posx = constrainAxis(target.posx, current.posx, limits.minx, limits.maxx);
+  const posy = constrainAxis(target.posy, current.posy, limits.miny, limits.maxy);
+  return { posx, posy, constrained: posx !== target.posx || posy !== target.posy };
+}
+__name(constrainPosition, "constrainPosition");
+function isPositionOutOfBounds(position, refpoint, widthPx, heightPx, page) {
+  const limits = positionLimitsMm(refpoint, widthPx, heightPx, page);
+  return position.posx < limits.minx || position.posx > limits.maxx || position.posy < limits.miny || position.posy > limits.maxy;
+}
+__name(isPositionOutOfBounds, "isPositionOutOfBounds");
+function isAxisVisible(start, end, clipStart, clipEnd) {
+  if (start >= clipStart && end <= clipEnd) {
     return true;
   }
-  if (rect.top < bounds.top || bottom > bounds.bottom) {
-    return true;
-  }
-  return false;
+  return end - start > clipEnd - clipStart && start < clipEnd && end > clipStart;
 }
-__name(isOutOfBounds, "isOutOfBounds");
-function clampRectToPage(rect, page) {
-  const bounds = pageBoundariesPx(page);
-  let { left, top, width, height } = rect;
-  if (left < bounds.left) {
-    left = bounds.left;
-  }
-  if (left + width > bounds.right) {
-    left = Math.max(bounds.left, bounds.right - width);
-  }
-  if (top < bounds.top) {
-    top = bounds.top;
-  }
-  if (top + height > bounds.bottom) {
-    top = Math.max(bounds.top, bounds.bottom - height);
-  }
-  return { left, top, width, height };
+__name(isAxisVisible, "isAxisVisible");
+function isRectVisibleWithin(rect, clips) {
+  return clips.every((clip) => isAxisVisible(rect.left, rect.right, clip.left, clip.right) && isAxisVisible(rect.top, rect.bottom, clip.top, clip.bottom));
 }
-__name(clampRectToPage, "clampRectToPage");
+__name(isRectVisibleWithin, "isRectVisibleWithin");
 export {
   alignmentClassName,
-  clampRectToPage,
+  clientToPagePoint,
+  clientToPagePx,
+  constrainPosition,
   effectiveNodeWidthPx,
-  isOutOfBounds,
+  fitZoom,
+  isPositionOutOfBounds,
+  isRectVisibleWithin,
   leftPxFromPosxMm,
   mmToPx,
   pageBoundariesPx,
-  posxMmFromLeftPx,
-  posyMmFromTopPx,
+  positionLimitsMm,
   pxToMm,
   refpointClassName,
+  stepZoom,
   topPxFromPosyMm
 };
 //# sourceMappingURL=position.dev.js.map

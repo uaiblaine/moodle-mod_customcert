@@ -48,6 +48,12 @@ final class minimal_restore_task extends restore_customcert_activity_task {
     /** @var array<string,array<int,int>> In-memory mapping store. */
     private array $map = [];
 
+    /** @var bool Whether the restore is onto the site the backup was made on. */
+    private bool $samesite = false;
+
+    /** @var int Id of the course the backup was made from. */
+    private int $oldcourseid = 0;
+
     /** @var element_factory|null Injected factory override, used to simulate an installed third-party element. */
     private ?element_factory $injectedfactory = null;
 
@@ -64,71 +70,61 @@ final class minimal_restore_task extends restore_customcert_activity_task {
         $this->aid = $aid;
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return void
-     */
+    #[\Override]
     protected function define_my_settings() {
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return void
-     */
+    #[\Override]
     protected function define_my_steps() {
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return void
-     */
+    #[\Override]
     public static function define_decode_contents() {
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return void
-     */
+    #[\Override]
     public static function define_decode_rules() {
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return void
-     */
+    #[\Override]
     public static function define_restore_log_rules() {
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return int
-     */
+    #[\Override]
     public function get_activityid() {
         return $this->aid;
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return string
-     */
+    #[\Override]
     public function get_restoreid() {
         return $this->rid;
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return int
-     */
+    #[\Override]
     public function get_courseid() {
         return $this->cid;
+    }
+
+    #[\Override]
+    public function is_samesite() {
+        return $this->samesite;
+    }
+
+    #[\Override]
+    public function get_old_courseid() {
+        return $this->oldcourseid;
+    }
+
+    /**
+     * Set the source of the restore, as reported by the restore plan.
+     *
+     * @param bool $samesite Whether the backup was made on this site.
+     * @param int $oldcourseid Id of the course the backup was made from.
+     * @return void
+     */
+    public function set_source(bool $samesite, int $oldcourseid): void {
+        $this->samesite = $samesite;
+        $this->oldcourseid = $oldcourseid;
     }
 
     /**
@@ -154,6 +150,7 @@ final class minimal_restore_task extends restore_customcert_activity_task {
      * @param bool $ifnotfound
      * @return int|false
      */
+    #[\Override]
     public function get_mappingid($itemname, $oldid, $ifnotfound = false) {
         return $this->map[$itemname][$oldid] ?? false;
     }
@@ -169,11 +166,7 @@ final class minimal_restore_task extends restore_customcert_activity_task {
         $this->injectedfactory = $factory;
     }
 
-    /**
-     * {@inheritdoc}
-     *
-     * @return element_factory
-     */
+    #[\Override]
     protected function get_element_factory(): element_factory {
         return $this->injectedfactory ?? parent::get_element_factory();
     }
